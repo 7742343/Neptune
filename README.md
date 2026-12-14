@@ -15,10 +15,4 @@
 
 这不是实体双转DMA或真实游戏通过。测试的两个缺失长代码窗口摘要只在测试里明确替代，生产校验常量未改；未声明的业务地址仍失败。真实游戏正向输入、全部本地业务等价及type24选择仍未完全闭合。
 
-## 构建
-
-```powershell
-& 'C:\Program Files\PowerShell\7\pwsh.exe' -NoProfile -File .\Build-Local.ps1 -ToolchainBin '<installed WinLibs bin>' -OriginalRuntime '<runtime directory>' -BuildDirectory '<new build folder>' -InstallDirectory '<new output folder>' -Jobs 3
-```
-
 require_remote_progress的默认值只保留独立原模块差分参照；实际本地application::Owner固定关闭，不是用户配置开关，也不恢复任何服务器请求。
