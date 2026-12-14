@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.16)
+project(neptune_position_sharing_init LANGUAGES CXX)
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Windows x64 is required")
+endif()
+add_library(neptune_position_sharing_init STATIC
+    position_sharing_init.cpp position_sharing_windows.cpp)
+target_compile_features(neptune_position_sharing_init PUBLIC cxx_std_17)
+target_include_directories(neptune_position_sharing_init PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(neptune_position_sharing_init PUBLIC ntdll)
+add_executable(neptune_position_sharing_probe probe.cpp)
+target_link_libraries(neptune_position_sharing_probe PRIVATE neptune_position_sharing_init)

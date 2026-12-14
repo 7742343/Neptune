@@ -1,0 +1,32 @@
+#pragma once
+#include "config_tables.hpp"
+
+namespace neptune::config {
+struct ControllerEnvironment {
+    TableEnvironment tables;
+    bool (*write_file)(void*,const char*,const void*,std::uint32_t);
+    void (*delete_registry)(void*,const char*);
+    void (*notify)(void*,const char16_t*);
+};
+// After register_tables(), bindings point into storage. Keep this object at a
+// stable address; do not copy it to move a running configuration.
+struct Controller {
+    Storage storage;
+    Tables tables;
+    PresetSelection ar;
+    PresetSelection items;
+    std::array<std::uint16_t,3> ar_keys,previous_ar_keys;
+    std::array<std::uint16_t,4> item_keys,previous_item_keys;
+    std::uint16_t ar_key_count,previous_ar_key_count;
+    std::uint16_t item_key_count;
+    std::array<const char16_t*,3> ar_labels;
+    std::array<const char16_t*,4> item_labels;
+    std::uint8_t sharing_snapshot_valid;
+    std::array<std::uint8_t,0x1c> sharing_snapshot;
+};
+// language is the original language index 0..12 (0 Chinese, 1 English).
+void load_presets(Controller&,unsigned language,const ControllerEnvironment&); // 9F0B0
+void import_presets(Controller&,unsigned language,const ControllerEnvironment&); // 9E5F4
+void export_presets(const Controller&,unsigned language,const ControllerEnvironment&); // 9EDBC
+void flush_changes(Controller&,const ControllerEnvironment&); // 9F940
+} // namespace neptune::config

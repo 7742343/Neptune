@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneFinalTargetProbe LANGUAGES CXX)
+add_library(final_target_probe SHARED ../final_target_probe.cpp ../final_target.cpp ../aim_target_points.cpp ../motion_history.cpp)
+target_compile_features(final_target_probe PUBLIC cxx_std_20)
+target_compile_options(final_target_probe PRIVATE -Wall -Wextra -Wpedantic -Werror -msse4.1 -ffp-contract=off -frounding-math)
+if(MINGW)
+  target_link_options(final_target_probe PRIVATE -static)
+endif()

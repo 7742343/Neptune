@@ -1,0 +1,237 @@
+"""EB2 original C9AE0/BA7BC/C2264 versus source. API/allocator/log inputs are explicit.
+No target process, registry, device, original server or host execution is used.
+"""
+import argparse,ctypes as C,datetime,hashlib,json,pathlib,random,socket,struct,sys,time
+assert socket.gethostname().upper()=='PC-20260922EB2'
+sys.path.insert(0,r'D:\ReverseTools\20261015\MCP\python-tools\site-packages')
+import unicorn as U
+from unicorn import x86_const as X
+p=argparse.ArgumentParser()
+for key in ('case','probe','patterns','output'):p.add_argument('--'+key,type=pathlib.Path,required=True)
+p.add_argument('--start',type=int,default=0);p.add_argument('--count',type=int,default=10000)
+a=p.parse_args();assert not a.output.exists()
+raw=(a.case/'capture-01/mapped_image.bin').read_bytes();digest=hashlib.sha256(raw).hexdigest()
+assert digest=='0085cdfedf4dd781ce457dca5336f133422bb04c31a15e99c15f0148580ef824'
+B,S,H,T=0x140000000,0x7f000000000,0x7e000000000,0x7d000000000
+u=U.Uc(U.UC_ARCH_X86,U.UC_MODE_64)
+for base,size in [(B,(len(raw)+4095)&~4095),(S,0x10000),(H,0x100000),(T,4096)]:u.mem_map(base,size)
+u.mem_write(B,raw)
+# Reuse the retained import-resolver/PEB environment from the successful C9AE0
+# snapshot observation. These are evidence inputs, never production bytes.
+pages={}
+for directory in ['external-module-pages','protected-probe-short4','protected-probe-first1-final-budget','protected-probe-first1-live-private']:
+ for file in (a.case/directory).glob('*.bin'):
+  try:address=int(file.name.split('.')[0],16)
+  except ValueError:continue
+  data=file.read_bytes()
+  if len(data)!=4096:continue
+  if address in pages:assert pages[address]==data
+  else:pages[address]=data;u.mem_map(address,4096);u.mem_write(address,data)
+u.reg_write(X.UC_X86_REG_GS_BASE,0x3ec000)
+names=['VMMDLL_MemReadEx','VMMDLL_Map_GetModuleFromNameU','VMMDLL_Map_GetEATU','VMMDLL_Map_GetIATU','VMMDLL_MemFree','RegGetValueA','RegSetKeyValueA']
+apis={};aliases={}
+for module in json.loads((a.case/'module-exports-01.json').read_text()):
+ for entry in module['exports']:
+  for name in entry['names']:
+   if name in names:apis[name]=int(entry['va'],16);aliases[int(entry['va'],16)]=name
+assert set(apis)==set(names)
+for page in set(x&~4095 for x in aliases):
+ if page not in pages:u.mem_map(page,4096)
+# These are external API boundaries, not original business instructions.
+# Give Unicorn a decodable terminal instruction: a zero-filled imported page
+# can make TB translation cross its end before UC_HOOK_CODE dispatches.
+# The hook below still supplies each explicit scenario's API result and effects.
+for address in aliases:
+ assert not B<=address<B+len(raw)
+ u.mem_write(address,b'\xc3')
+Read=C.CFUNCTYPE(C.c_int32,C.c_uint64,C.c_uint32,C.c_uint64,C.c_void_p,C.c_uint32,C.POINTER(C.c_uint32),C.c_uint64)
+Map=C.CFUNCTYPE(C.c_int32,C.c_uint64,C.c_uint32,C.c_char_p,C.POINTER(C.c_void_p),C.c_uint32)
+Symbols=C.CFUNCTYPE(C.c_int32,C.c_uint64,C.c_uint32,C.c_char_p,C.POINTER(C.c_void_p))
+Free=C.CFUNCTYPE(None,C.c_void_p);Allocate=C.CFUNCTYPE(C.c_void_p,C.c_void_p,C.c_uint32);Release=C.CFUNCTYPE(None,C.c_void_p,C.c_void_p)
+Log=C.CFUNCTYPE(None,C.c_void_p,C.c_char_p,C.c_uint32,C.c_uint32,C.c_bool,C.c_int32)
+Get=C.CFUNCTYPE(C.c_int32,C.c_void_p,C.c_int32,C.c_char_p,C.c_void_p,C.POINTER(C.c_uint32))
+Set=C.CFUNCTYPE(C.c_int32,C.c_void_p,C.c_int32,C.c_char_p,C.c_void_p,C.c_uint32)
+class Memory(C.Structure):_fields_=[('handle',C.c_uint64),('pid',C.c_uint32),('read',Read)]
+class Registry(C.Structure):_fields_=[('context',C.c_void_p),('attributes',C.c_void_p),('get',Get),('set',Set),('delete',C.c_void_p),('create',C.c_void_p),('close',C.c_void_p)]
+class State(C.Structure):_fields_=[('build',C.c_int32),('features',C.c_uint32),('session',C.c_uint64),('unknown',C.c_uint32*2),('reported',C.c_uint32*2),('cached',C.c_uint8)]
+class Environment(C.Structure):_fields_=[('memory',Memory),('module',Map),('exports',Symbols),('imports',Symbols),('free',Free),('context',C.c_void_p),('allocate',Allocate),('release',Release),('log',Log),('registry',Registry)]
+lib=C.CDLL(str(a.probe));lib.keyboard_probe.argtypes=[C.POINTER(C.c_uint64),C.POINTER(State),C.POINTER(Environment)];lib.keyboard_probe.restype=C.c_int32
+crt=C.CDLL('msvcrt.dll');crt.memchr.argtypes=[C.c_void_p,C.c_int,C.c_size_t];crt.memchr.restype=C.c_void_p
+MODULES=['win32kbase.sys','win32kfull.sys'];BASES=[0xffff902300000000,0xffff902400000000]
+def reg(name):return u.reg_read(getattr(X,'UC_X86_REG_'+name.upper()))
+def put(name,value):u.reg_write(getattr(X,'UC_X86_REG_'+name.upper()),value)
+def readstr(address):return bytes(u.mem_read(address,128)).split(b'\0')[0].decode('ascii')
+def return_to_caller(value=0):
+ sp=reg('rsp');dest=struct.unpack('<Q',u.mem_read(sp,8))[0];put('rax',value&0xffffffffffffffff);put('rsp',sp+8);put('rip',dest)
+events=[[],[]];allocations=[{},{}];kept=[];errors=[];cursor=H+0x10000;scenario={};native_scans=[]
+def allocation(mode,label,data):
+ global cursor
+ if mode==0:
+  pointer=cursor;cursor+=(len(data)+0xfff)&~0xfff;assert cursor<H+0x100000;u.mem_write(pointer,bytes(data))
+ else:
+  buffer=C.create_string_buffer(bytes(data),len(data));kept.append(buffer);pointer=C.addressof(buffer)
+ allocations[mode][pointer]=label;return pointer
+def write(mode,address,data):
+ if mode==0:u.mem_write(address,bytes(data))
+ else:C.memmove(address,bytes(data),len(data))
+def module_map(mode,handle,pid,name,out,flags):
+ flags&=0xffffffff;events[mode].append(['module',handle,pid,name,flags]);index=MODULES.index(name)
+ if index not in scenario['modules']:return 0
+ blob=scenario['modules'][index];pointer=allocation(mode,'module:'+name,struct.pack('<QQII',BASES[index],BASES[index]+0x100, len(blob),0))
+ write(mode,out,struct.pack('<Q',pointer));return 1
+def symbols(mode,handle,pid,name,out,imports):
+ key='imports' if imports else 'exports';events[mode].append([key,handle,pid,name]);entries=scenario.get(key)
+ if entries is None:return 0
+ pointer=allocation(mode,key,b'\0'*0x400);data=bytearray(0x400);struct.pack_into('<I',data,0x2c if imports else 0x44,len(entries))
+ for index,(symbol,address) in enumerate(entries):
+  entry=(0x30 if imports else 0x48)+index*(0x38 if imports else 0x28);textpos=0x200+index*64
+  struct.pack_into('<Q',data,entry,address);struct.pack_into('<Q',data,entry+(8 if imports else 0x18),pointer+textpos)
+  encoded=symbol.encode()+b'\0';data[textpos:textpos+len(encoded)]=encoded
+ write(mode,pointer,data);write(mode,out,struct.pack('<Q',pointer));return 1
+def memread(mode,handle,pid,address,dest,n,count,flags):
+ n&=0xffffffff;events[mode].append(['read',handle,pid,address,n,bool(count),flags]);assert not count and flags==0
+ data=None
+ for index,blob in scenario['modules'].items():
+  if address==BASES[index] and n<=len(blob):data=bytes(blob[:n]);break
+ if data is None and n==8:data=struct.pack('<Q',scenario.get('pointer_value',0xabcddcba12340000))
+ assert data is not None,(hex(address),n)
+ write(mode,dest,data)
+ return 0 if scenario.get('read_failure')==n else 1
+def regget(mode,name,dest,size_pointer):
+ size=struct.unpack('<I',u.mem_read(size_pointer,4))[0] if mode==0 else C.cast(size_pointer,C.POINTER(C.c_uint32))[0]
+ events[mode].append(['get',name,bool(dest),size]);assert name=='DMAKeyStateBitmap'
+ data=scenario.get('cache')
+ if data is None:return 2
+ write(mode,size_pointer,struct.pack('<I',len(data)))
+ if dest:
+  if size<len(data):return 234
+  write(mode,dest,data)
+ return 0
+def regset(mode,name,data):events[mode].append(['set',name,data.hex()]);return scenario.get('set_status',0)
+def free(mode,pointer):events[mode].append(['free',allocations[mode].pop(pointer)])
+def heap(mode,size):
+ events[mode].append(['allocate',size]);return allocation(mode,'heap',b'\0'*max(1,size))
+def release(mode,pointer):events[mode].append(['release',allocations[mode].pop(pointer)])
+def log(mode,name,timestamp,offset,relative,build):events[mode].append(['log',name,timestamp,offset,bool(relative),C.c_int32(build).value])
+def original(uc,pc,size,_):
+ if pc==B+0xb91bc:native_scans.append('self-test');return
+ if pc in [B+0xba7bc,B+0xc2264]:native_scans.append(hex(pc-B));return
+ api=aliases.get(pc);sp=reg('rsp');stack=lambda n:struct.unpack('<'+'Q'*n,u.mem_read(sp+0x28,n*8))
+ if api=='VMMDLL_Map_GetModuleFromNameU':value=module_map(0,reg('rcx'),reg('rdx')&0xffffffff,readstr(reg('r8')),reg('r9'),stack(1)[0])
+ elif api in ['VMMDLL_Map_GetEATU','VMMDLL_Map_GetIATU']:value=symbols(0,reg('rcx'),reg('rdx')&0xffffffff,readstr(reg('r8')),reg('r9'),api=='VMMDLL_Map_GetIATU')
+ elif api=='VMMDLL_MemReadEx':value=memread(0,reg('rcx'),reg('rdx')&0xffffffff,reg('r8'),reg('r9'),*stack(3))
+ elif api=='VMMDLL_MemFree':free(0,reg('rcx'));value=0
+ elif api=='RegGetValueA':
+  typ,dest,count=stack(3);value=regget(0,readstr(reg('r8')),dest,count)
+ elif api=='RegSetKeyValueA':
+  dest,n=stack(2);value=regset(0,readstr(reg('r8')),bytes(u.mem_read(dest,n&0xffffffff)))
+ elif pc==B+0xb46f0:value=heap(0,reg('rcx')&0xffffffff)
+ elif pc==B+0xb4dd4:release(0,reg('rcx'));value=0
+ elif pc==B+0x1c660:
+  relative,build=stack(2);log(0,readstr(reg('rdx')),reg('r8')&0xffffffff,reg('r9')&0xffffffff,readstr(relative)=='true',build);value=0
+ elif pc==B+0x109620:
+  # Known CRT memset; the captured AVX implementation exceeds Unicorn's ISA.
+  destination,count=reg('rcx'),reg('r8');assert count<0x100000
+  buffer=C.create_string_buffer(count);C.memset(buffer,reg('rdx')&255,count)
+  u.mem_write(destination,buffer.raw);value=destination
+ elif pc==B+0x109aa0:
+  # Actual guest CRT memchr on a copy of exactly the requested emulated span.
+  start,count=reg('rcx'),reg('r8');assert count<0x100000
+  buffer=C.create_string_buffer(bytes(u.mem_read(start,count)),count)
+  pointer=crt.memchr(buffer,reg('rdx')&255,count);value=start+pointer-C.addressof(buffer) if pointer else 0
+ else:raise AssertionError(hex(pc))
+ return_to_caller(value)
+for pc in list(aliases)+[B+x for x in [0xb46f0,0xb4dd4,0x1c660,0xb91bc,0xba7bc,0xc2264,0x109620,0x109aa0]]:u.hook_add(U.UC_HOOK_CODE,original,begin=pc,end=pc)
+def guarded(function):
+ def call(*args):
+  try:return function(*args)
+  except Exception as ex:errors.append(repr(ex));return 0
+ return call
+@Read
+@guarded
+def source_read(h,p,ad,d,n,c,f):return memread(1,h,p,ad,d,n,c,f)
+@Map
+@guarded
+def source_map(h,p,name,out,f):return module_map(1,h,p,name.decode(),C.addressof(out.contents),f)
+@Symbols
+@guarded
+def source_exports(h,p,name,out):return symbols(1,h,p,name.decode(),C.addressof(out.contents),False)
+@Symbols
+@guarded
+def source_imports(h,p,name,out):return symbols(1,h,p,name.decode(),C.addressof(out.contents),True)
+@Free
+@guarded
+def source_free(pointer):free(1,pointer)
+@Allocate
+@guarded
+def source_allocate(context,size):return heap(1,size)
+@Release
+@guarded
+def source_release(context,pointer):release(1,pointer)
+@Log
+@guarded
+def source_log(context,name,timestamp,offset,relative,build):log(1,name.decode(),timestamp,offset,relative,build)
+@Get
+@guarded
+def source_get(context,area,name,dest,size):assert area==0;return regget(1,name.decode(),dest,C.addressof(size.contents))
+@Set
+@guarded
+def source_set(context,area,name,data,n):assert area==0;return regset(1,name.decode(),C.string_at(data,n))
+environment=Environment(Memory(0x12340000,0x80001700,source_read),source_map,source_exports,source_imports,source_free,None,source_allocate,source_release,source_log,Registry(None,None,source_get,source_set,None,None,None))
+def module(timestamp=0x10203040):
+ b=bytearray(b'\x90'*4096);struct.pack_into('<I',b,0x3c,0xf0);struct.pack_into('<I',b,0xf0,0x4550);struct.pack_into('<I',b,0xf8,timestamp);return b
+cases=[];patterns=json.loads(a.patterns.read_text())['patterns']
+for row in patterns:
+ f,index=row['function'],row['index']
+ if f not in ['000c9ae0','000ba7bc','000c2264']:continue
+ for variant in range(3):
+  is_session=f!='000c9ae0';which=0 if f=='000ba7bc' or (f=='000c9ae0' and index<13) else 1
+  build=22621 if is_session else (16299 if 2<=index<=4 else 10240 if index in [12,28,29] else 19045)
+  data=module();at=0x200+variant*0x100;pattern=bytes.fromhex(row['decoded']);data[at:at+len(pattern)]=pattern
+  if is_session:
+   offsets=[4,4,4,4,4,7,7,7,7,30,15,16,6,6,17] if which==0 else [2,28,26,8,31,27,28,25,3];field=offsets[index]
+   struct.pack_into('<i',data,at+field,-0x120 if variant==1 else 0x1234)
+  elif which==0:
+   field=[3,3,34,30,31,6,3,3,3,3,3,3,3][index];struct.pack_into('<i',data,at+field,0x900 if 2<=index<=4 else 0xc00-at-field-4)
+  else:
+   field=[3,5,5,39,8,38,13,13,11,11,36,35,38,37,35,3,3][index-13];struct.pack_into('<i',data,at+field,0xc00-at-field-4);struct.pack_into('<Q',data,0xc00,0xffff8000aabbcc00)
+  if variant==2:data[at]^=1
+  cases.append({'name':f'{f}:{index}:{variant}','modules':{which:data},'build':build,'features':0x2000 if variant==1 else 0,'session':0xfffff00012340000 if is_session else 0,'expect_match':variant!=2,'pattern':True})
+for which,(rva,n) in enumerate([(0x1ee910,754),(0x1f0c70,613)]):
+ rows=list(struct.iter_unpack('<IIBBH',raw[rva:rva+n*12]))
+ for relative in [0,1]:
+  row=next((r for r in rows if bool(r[2])==bool(relative) and r[1]),None)
+  if row:
+   for session in [0,0xfffff00012340000]:cases.append({'name':f'preset:{which}:{relative}:{session:x}','modules':{which:module(row[0])},'build':19045,'session':session})
+for build in [-2147483648,-1,0,0x27ff,0x2800,0x3839,0x383a,0x3ad6,0x3ad7,0x4563,0x4564,0x47b9,0x47ba,0x585c,0x585d,2147483647]:
+ for flags in [0,0x2000]:cases.append({'name':f'no-match:{build}:{flags}','modules':{0:module(),1:module()},'build':build,'features':flags,'session':0xfffff00012340000})
+for key in ['exports','imports']:
+ for entries in [[],[('gafAsyncKeyState',0)],[('not_the_symbol',17),('gafAsyncKeyState',0xffff9000aabbccdd)],[('gafAsyncKeyState',0),('gafAsyncKeyState',0xffff9000aabbccdd)]]:
+  cases.append({'name':f'{key}:{len(cases)}','modules':{},'build':19045,key:entries})
+for cache in [None,b'',b'abcd',struct.pack('<Q',0),struct.pack('<Q',0xffff9000aabbccdd),b'123456789']:
+ cases.append({'name':f'cache:{cache!r}','modules':{},'build':19045,'cached':1,'cache':cache})
+for n in [1024,4096]:cases.append({'name':f'read-failure:{n}','modules':{0:module(),1:module()},'build':19045,'read_failure':n})
+selected=cases[a.start:a.start+a.count];results=[];started=time.monotonic()
+for number,scenario in enumerate(selected,a.start):
+ events=[[],[]];allocations=[{},{}];kept.clear();errors.clear();cursor=H+0x10000;native_scans.clear()
+ for name in ['rax','rbx','rcx','rdx','rsi','rdi','rbp','r8','r9','r10','r11','r12','r13','r14','r15']:put(name,0)
+ u.mem_write(S,b'\xa5'*0x10000);u.mem_write(H,b'\0'*0x100000);put('rsp',S+0x8008);u.mem_write(S+0x8008,struct.pack('<Q',T));put('rcx',H)
+ build=scenario['build'];features=scenario.get('features',0);session=scenario.get('session',0);cached=scenario.get('cached',0)
+ unknown=[0x12345678,0x789abcde];reported=[0x55555555,0x66666666];initial=0x1029384756abcdef
+ for rva,fmt,values in [(0x28f038,'Q',[0x12340000]),(0x5eb124,'I',[0x80001700]),(0x5eb128,'iI',[build,features]),(0x5eb348,'Q',[session]),(0x5eb388,'II',unknown),(0x5eb7e0,'II',reported),(0x5eb11f,'B',[cached]),(0x5eb7d0,'QB',[0,0]),(0x5eb3c0,'QI',[0,0])]:u.mem_write(B+rva,struct.pack('<'+fmt,*values))
+ u.mem_write(H,struct.pack('<Q',initial))
+ try:u.emu_start(B+0xc9ae0,T,count=5000000)
+ except Exception as error:
+  failure={'status':'NATIVE_BOUNDARY','case':scenario['name'],'number':number,'error':repr(error),'error_text':str(error),'errno':getattr(error,'errno',None),'pc':hex(reg('rip')),'api':aliases.get(reg('rip')),'bytes':bytes(u.mem_read(reg('rip'),32)).hex(),'registers':{n:hex(reg(n)) for n in ['rax','rcx','rdx','rsp','r8','r9']},'events':events[0],'native_scans':native_scans}
+  a.output.write_text(json.dumps(failure,indent=2));print(json.dumps(failure));raise SystemExit(2)
+ assert reg('rip')==T,(scenario['name'],hex(reg('rip')))
+ native=(reg('rax')&255,struct.unpack('<Q',u.mem_read(H,8))[0],list(struct.unpack('<II',u.mem_read(B+0x5eb388,8))),list(struct.unpack('<II',u.mem_read(B+0x5eb7e0,8))))
+ state=State(build,features,session,(C.c_uint32*2)(*unknown),(C.c_uint32*2)(*reported),cached);output=C.c_uint64(initial)
+ result=lib.keyboard_probe(C.byref(output),C.byref(state),C.byref(environment));actual=(result,output.value,list(state.unknown),list(state.reported))
+ if errors or actual!=native or events[0]!=events[1] or any(allocations):
+  failure={'status':'FAIL','case':scenario['name'],'number':number,'errors':errors,'source':actual,'original':native,'original_events':events[0],'source_events':events[1],'allocations':allocations}
+  a.output.write_text(json.dumps(failure,indent=2));print(json.dumps(failure));raise SystemExit(1)
+ if scenario.get('expect_match'):assert result==1,(scenario['name'],'synthetic intended pattern did not match')
+ results.append({'case':scenario['name'],'return':result,'events':len(events[0]),'native_scans':list(native_scans)})
+report={'status':'PASS','cases':len(results),'total_available':len(cases),'start':a.start,'mismatches':0,'events':sum(r['events'] for r in results),'original_self_test_executions':sum(r['native_scans'].count('self-test') for r in results),'image_sha256':digest,'probe_sha256':hashlib.sha256(a.probe.read_bytes()).hexdigest(),'scope':'Original native algorithm and literal-signature normalized C++; explicit API/allocator/log boundaries and real guest CRT memset/memchr; no real hardware acceptance','whole_application':False,'seconds':time.monotonic()-started,'results':results,'utc':datetime.datetime.now(datetime.timezone.utc).isoformat()}
+a.output.write_text(json.dumps(report,indent=2));print(json.dumps({k:v for k,v in report.items() if k!='results'}))

@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(NeptuneProcessWord LANGUAGES CXX)
+add_library(neptune_process_word STATIC process_word.cpp)
+target_compile_features(neptune_process_word PUBLIC cxx_std_17)
+target_include_directories(neptune_process_word PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+add_executable(process_word_probe probe.cpp)
+target_link_libraries(process_word_probe PRIVATE neptune_process_word)

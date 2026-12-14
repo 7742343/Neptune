@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneFrameTail LANGUAGES CXX)
+foreach(dep ui_interaction web_radar_producer config_defaults identity_task_advance object_catalog draw_commands)
+  if(NOT TARGET neptune_${dep})
+    add_subdirectory(../${dep} ${dep})
+  endif()
+endforeach()
+add_library(neptune_frame_tail STATIC frame_tail.cpp rank_helpers.cpp resources.cpp)
+target_compile_features(neptune_frame_tail PUBLIC cxx_std_20)
+target_link_libraries(neptune_frame_tail PUBLIC neptune_web_radar_producer neptune_ui_interaction neptune_config_defaults neptune_identity_task_advance neptune_object_catalog neptune_draw_commands)
+if(MSVC)
+  target_compile_options(neptune_frame_tail PRIVATE /W4 /WX /fp:strict)
+else()
+  target_compile_options(neptune_frame_tail PRIVATE -Wall -Wextra -Wpedantic -Werror -ffp-contract=off -frounding-math -msse4.1)
+endif()
+
+
+add_library(frame_tail_probe SHARED probe.cpp)
+target_link_libraries(frame_tail_probe PRIVATE neptune_frame_tail)
+if(MINGW)
+ target_link_options(frame_tail_probe PRIVATE -static)
+endif()
+

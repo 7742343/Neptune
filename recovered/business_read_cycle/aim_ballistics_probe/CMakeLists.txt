@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneAimBallisticsProbe LANGUAGES CXX)
+add_library(aim_ballistics_probe SHARED ../aim_ballistics_probe.cpp ../aim_ballistics.cpp)
+target_compile_features(aim_ballistics_probe PUBLIC cxx_std_20)
+target_compile_options(aim_ballistics_probe PRIVATE -Wall -Wextra -Wpedantic -Werror -msse4.1 -ffp-contract=off -frounding-math)
+if(MINGW)
+  target_link_options(aim_ballistics_probe PRIVATE -static)
+endif()

@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(neptune_worker_clock LANGUAGES CXX)
+add_library(neptune_worker_clock STATIC worker_clock.cpp)
+target_compile_features(neptune_worker_clock PUBLIC cxx_std_17)
+target_include_directories(neptune_worker_clock PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+add_executable(worker_clock_probe probe.cpp)
+target_link_libraries(worker_clock_probe PRIVATE neptune_worker_clock)

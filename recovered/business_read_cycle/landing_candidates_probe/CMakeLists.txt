@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneLandingCandidatesProbe LANGUAGES CXX)
+add_library(landing_candidates_probe SHARED ../landing_candidates_probe.cpp ../landing_candidates.cpp ../../graphics_math/trig.cpp)
+target_compile_features(landing_candidates_probe PRIVATE cxx_std_20)
+target_compile_options(landing_candidates_probe PRIVATE -Wall -Wextra -Wpedantic -Werror -msse4.1 -ffp-contract=off -frounding-math)
+if(MINGW)
+ target_link_options(landing_candidates_probe PRIVATE -static)
+endif()

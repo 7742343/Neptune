@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(neptune_process_lookup LANGUAGES CXX)
+add_library(neptune_process_lookup STATIC process_lookup.cpp win32_process_lookup.cpp)
+target_compile_features(neptune_process_lookup PUBLIC cxx_std_17)
+target_include_directories(neptune_process_lookup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+add_executable(process_lookup_probe probe.cpp)
+target_link_libraries(process_lookup_probe PRIVATE neptune_process_lookup)

@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneIdentityTaskAdvance LANGUAGES CXX)
+add_library(neptune_identity_task_advance STATIC identity_task_advance.cpp
+  ../identity_task_stages/identity_task_stages.cpp ../object_task_reset/object_task_reset.cpp
+  ../memory_batch/memory_batch.cpp)
+target_compile_features(neptune_identity_task_advance PUBLIC cxx_std_17)
+add_library(identity_task_advance_probe SHARED identity_task_advance_probe.cpp)
+target_link_libraries(identity_task_advance_probe PRIVATE neptune_identity_task_advance)
+foreach(t neptune_identity_task_advance identity_task_advance_probe)
+  if(MSVC)
+    target_compile_options(${t} PRIVATE /W4 /WX /fp:strict)
+  else()
+    target_compile_options(${t} PRIVATE -Wall -Wextra -Wpedantic -Werror -msse4.1 -ffp-contract=off -frounding-math)
+  endif()
+endforeach()
+if(MINGW)
+  target_link_options(identity_task_advance_probe PRIVATE -static)
+endif()

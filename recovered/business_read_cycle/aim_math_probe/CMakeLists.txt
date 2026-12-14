@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneAimMathProbe LANGUAGES CXX)
+add_library(aim_math_probe SHARED ../aim_math_probe.cpp ../aim_math.cpp ../bone_reads.cpp ../../object_catalog/object_catalog.cpp ../../draw_commands/draw_commands.cpp ../../draw_commands/formatted_text.cpp ../../text_format/text_format.cpp ../../memory_batch/memory_batch.cpp ../../startup_environment/startup_environment.cpp)
+target_compile_features(aim_math_probe PRIVATE cxx_std_20)
+target_compile_options(aim_math_probe PRIVATE -Wall -Wextra -Wpedantic -Werror -msse4.1 -ffp-contract=off -frounding-math)
+if(MINGW)
+ target_link_options(aim_math_probe PRIVATE -static)
+endif()

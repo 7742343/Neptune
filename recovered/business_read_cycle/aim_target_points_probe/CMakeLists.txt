@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneAimTargetPointsProbe LANGUAGES CXX)
+add_library(aim_target_points_probe SHARED ../aim_target_points_probe.cpp ../aim_target_points.cpp)
+target_compile_features(aim_target_points_probe PUBLIC cxx_std_20)
+target_compile_options(aim_target_points_probe PRIVATE -Wall -Wextra -Wpedantic -Werror -msse4.1 -ffp-contract=off -frounding-math)
+if(MINGW)
+  target_link_options(aim_target_points_probe PRIVATE -static)
+endif()

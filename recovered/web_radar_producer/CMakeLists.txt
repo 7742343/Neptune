@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneWebRadarProducer LANGUAGES CXX)
+
+  target_link_options(web_radar_producer_probe PRIVATE -static)
+endif()
+add_executable(web_radar_composition windows_composition.cpp)
+target_link_libraries(web_radar_composition PRIVATE neptune_web_radar_producer)
+if(MINGW)
+  target_link_options(web_radar_composition PRIVATE -static)
+endif()

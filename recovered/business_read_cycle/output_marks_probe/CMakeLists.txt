@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneOutputMarksProbe LANGUAGES CXX)
+add_library(output_marks_probe SHARED ../output_marks_probe.cpp ../output_marks.cpp ../../draw_commands/draw_commands.cpp)
+target_compile_features(output_marks_probe PRIVATE cxx_std_20)
+target_compile_options(output_marks_probe PRIVATE -Wall -Wextra -Wpedantic -Werror -msse4.1 -ffp-contract=off -frounding-math)
+if(MINGW)
+ target_link_options(output_marks_probe PRIVATE -static)
+endif()

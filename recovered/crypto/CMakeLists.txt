@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(NeptuneRecoveredCrypto LANGUAGES CXX)
+add_library(neptune_recovered_crypto STATIC crypto.cpp ../native_primitives/primitives.cpp)
+target_compile_features(neptune_recovered_crypto PUBLIC cxx_std_17)
+target_include_directories(neptune_recovered_crypto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+add_executable(neptune_crypto_probe probe.cpp)
+target_link_libraries(neptune_crypto_probe PRIVATE neptune_recovered_crypto)

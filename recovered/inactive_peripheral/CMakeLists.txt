@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneInactivePeripheral LANGUAGES CXX)
+add_library(neptune_inactive_peripheral STATIC inactive_peripheral.cpp
+  ../peripheral_reads/peripheral_reads.cpp ../peripheral_results/peripheral_results.cpp
+  ../memory_batch/memory_batch.cpp)
+target_compile_features(neptune_inactive_peripheral PUBLIC cxx_std_17)
+add_library(inactive_peripheral_probe SHARED probe.cpp)
+target_link_libraries(inactive_peripheral_probe PRIVATE neptune_inactive_peripheral)
+foreach(t neptune_inactive_peripheral inactive_peripheral_probe)
+  if(MSVC)
+    target_compile_options(${t} PRIVATE /W4 /WX /utf-8)
+  else()
+    target_compile_options(${t} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+endforeach()
+if(MINGW)
+  target_link_options(inactive_peripheral_probe PRIVATE -static)
+endif()

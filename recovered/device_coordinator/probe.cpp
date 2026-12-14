@@ -1,0 +1,43 @@
+#include "device_coordinator.hpp"
+#include <cstring>
+#include <iomanip>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+namespace D=neptune::devices;namespace N=D::coordinator;
+namespace {
+using Record=std::array<std::uint8_t,33>;
+struct Reader {const unsigned char* p;std::size_t n;void read(void* d,std::size_t s){if(s>n)throw std::runtime_error("input");std::memcpy(d,p,s);p+=s;n-=s;}template<class T>T get(){T v;read(&v,sizeof(v));return v;}std::string text(){const auto s=get<std::uint16_t>();std::string r(s,'\0');read(r.data(),s);return r;}};
+std::string hex(const void* p,std::size_t n){std::ostringstream s;s<<std::hex<<std::setfill('0');for(std::size_t i=0;i<n;++i)s<<std::setw(2)<<unsigned(static_cast<const unsigned char*>(p)[i]);return s.str();}
+std::string quote(const std::string& text){std::string s="\"";for(unsigned char ch:text){if(ch=='"'||ch=='\\')s+='\\';if(ch<32)throw std::runtime_error("control");s+=ch;}return s+'"';}
+struct Input {std::int32_t result;std::uint16_t status;};
+struct Effects {
+ D::Runtime* runtime;D::serial_command::BinaryState* binary;bool write_ok,delete_ok;unsigned ticks=0;std::map<std::string,Record> registry;std::array<std::vector<Input>,4> models;std::array<std::size_t,4> calls{};std::map<unsigned,std::array<std::uint8_t,3>> changes;std::vector<std::string> events;static Effects* active;
+ static bool read(void*,const char* key,void* out,std::uint32_t n,bool flag){auto& e=*active;if(n!=33||!flag)throw std::runtime_error("read");auto found=e.registry.find(key);const bool exists=found!=e.registry.end();if(exists)std::memcpy(out,found->second.data(),n);e.events.push_back("{\"name\":\"read_setting\",\"key\":"+quote(key)+",\"found\":"+std::to_string(exists)+",\"data\":"+(exists?quote(hex(found->second.data(),33)):"null")+"}");return exists;}
+ static bool write(void*,const char* key,const void* input,std::uint32_t n){auto& e=*active;if(n!=33)throw std::runtime_error("write");Record data;std::memcpy(data.data(),input,n);e.events.push_back("{\"name\":\"write_setting\",\"key\":"+quote(key)+",\"data\":"+quote(hex(input,n))+",\"result\":"+std::to_string(e.write_ok)+"}");if(e.write_ok)e.registry[key]=data;return e.write_ok;}
+ static bool erase(void*,const char* key){auto& e=*active;e.events.push_back("{\"name\":\"delete_setting\",\"key\":"+quote(key)+",\"result\":"+std::to_string(e.delete_ok)+"}");if(e.delete_ok)e.registry.erase(key);return e.delete_ok;}
+ std::int32_t connection(unsigned kind,const char* ip=nullptr,const char* port=nullptr,const char* key=nullptr){const auto index=calls[kind]++;const auto& sequence=models[kind];const auto& input=sequence[std::min(index,sequence.size()-1)];const char* names[]{"network","nbnet","dhz","serial"};std::string strings=kind==3?"[]":"["+quote(ip)+","+quote(port)+","+quote(key)+"]";
+  events.push_back("{\"name\":\"connection_input_model\",\"kind\":"+quote(names[kind])+",\"index\":"+std::to_string(index)+",\"strings\":"+strings+",\"result\":"+std::to_string(input.result)+",\"status\":"+std::to_string(input.status)+"}");D::publish_status(runtime->status,input.status,0);return input.result;}
+ static std::int32_t network(D::network_link::Context&,const char* ip,const char* port,const char* key){return active->connection(0,ip,port,key);}
+ static std::int32_t nbnet(D::nbnet_link::Context&,const char* ip,const char* port,const char* key){return active->connection(1,ip,port,key);}
+ static std::int32_t dhz(D::dhz::Context&,const char* ip,const char* port,const char* key){return active->connection(2,ip,port,key);}
+ static std::int32_t serial(D::serial_link::Context&){return active->connection(3);}
+ static void WINAPI sleep(DWORD ms){auto& e=*active;if(ms!=100||++e.ticks>80)throw std::runtime_error("sleep");e.events.push_back("{\"name\":\"Sleep\",\"milliseconds\":100}");auto change=e.changes.find(e.ticks);if(change==e.changes.end())return;auto item=change->second;if(item[0]&1){e.binary->buttons=item[1];e.events.push_back("{\"name\":\"external_state_input\",\"field\":\"buttons\",\"value\":"+std::to_string(item[1])+"}");}if(item[0]&2){e.runtime->status.connected=item[2];e.events.push_back("{\"name\":\"external_state_input\",\"field\":\"connected\",\"value\":"+std::to_string(item[2])+"}");}}
+ static void toast(void*,const char16_t*,const std::uint64_t*,std::uint32_t){throw std::runtime_error("unexpected toast");}
+};Effects* Effects::active=nullptr;
+}
+extern "C" __declspec(dllexport) int coordinator_probe(const void* input,std::size_t size,char* output,std::size_t capacity){try{
+ Reader in{static_cast<const unsigned char*>(input),size};if(in.get<std::uint32_t>()!=0x434f4f52)return 1;const auto initial=in.get<std::uint32_t>();D::Runtime runtime;D::ConnectionSettings settings;Effects e{};Effects::active=&e;e.runtime=&runtime;runtime.language=in.get<std::uint32_t>();auto buttons=in.get<std::uint32_t>();runtime.status.connected=static_cast<std::uint8_t>(in.get<std::uint32_t>());e.write_ok=in.get<std::uint32_t>()!=0;e.delete_ok=in.get<std::uint32_t>()!=0;runtime.testing_lock.store(in.get<std::uint64_t>());
+ in.read(settings.saved.data(),33);in.read(&settings.fields,62);std::array<char,31> cache;in.read(cache.data(),31);in.read(runtime.status.buffers,sizeof(runtime.status.buffers));runtime.status.buffer_index=in.get<std::uint32_t>();runtime.status.value=in.get<std::uint16_t>();
+ auto n=in.get<std::uint32_t>();if(n>100)return 2;for(std::uint32_t i=0;i<n;++i){auto key=in.text();Record record;in.read(record.data(),33);e.registry.emplace(key,record);}
+ for(auto& model:e.models){n=in.get<std::uint32_t>();if(!n||n>32)return 2;for(std::uint32_t i=0;i<n;++i){Input item;item.result=in.get<std::int32_t>();item.status=in.get<std::uint16_t>();model.push_back(item);}}
+ n=in.get<std::uint32_t>();if(n>100)return 2;for(std::uint32_t i=0;i<n;++i){const auto tick=in.get<std::uint32_t>();std::array<std::uint8_t,3> change;in.read(change.data(),3);e.changes.emplace(tick,change);}
+ D::Exchange exchange;D::Counter clock;D::kmnet::State net_state;D::nbnet::State nb_state;D::dhz::State dhz_state;D::SerialState serial_state;std::array<std::uint8_t,16> iv{};std::uint8_t pending=0;D::reset_dispatch(runtime.driver);D::Environment env{&e,Effects::toast,nullptr};env.sleep=Effects::sleep;
+ D::network_link::Context net{runtime,exchange,net_state,clock,env,{},{},nullptr,nullptr,&pending};D::nbnet_link::Context nb{runtime,exchange,nb_state,clock,env,iv,{},nullptr,nullptr,&pending};D::dhz::Context dhz{runtime,exchange,dhz_state,clock,env};D::serial_link::Context serial{runtime,exchange,serial_state,clock,env,nullptr,nullptr,&pending};e.binary=&serial.binary;serial.binary.buttons=static_cast<std::uint8_t>(buttons);
+ for(auto* p:{net.saved_ip.data(),nb.saved_ip.data(),dhz.saved_ip.data()})std::memcpy(p,cache.data(),16);for(auto* p:{net.saved_port.data(),nb.saved_port.data(),dhz.saved_port.data()})std::memcpy(p,cache.data()+16,6);for(auto* p:{net.saved_uuid.data(),nb.saved_password.data(),dhz.saved_password.data()})std::memcpy(p,cache.data()+22,9);
+ N::Context context{runtime,settings,env,{&e,Effects::read,Effects::write,Effects::erase},net,nb,dhz,serial};context.connect={Effects::network,Effects::nbnet,Effects::dhz,Effects::serial};in.read(context.scratch.network.record.data(),33);in.read(context.scratch.nbnet.pending_write.data(),33);in.read(context.scratch.dhz.pending_write.data(),33);if(in.n||initial>1||runtime.language>=13)return 2;
+ const auto result=N::run(context,static_cast<std::uint8_t>(initial));std::ostringstream out;out<<"{\"return\":"<<result<<",\"status\":"<<runtime.status.value<<",\"connected\":"<<unsigned(runtime.status.connected)<<",\"buttons\":"<<unsigned(serial.binary.buttons)<<",\"testing_lock\":"<<runtime.testing_lock.load()<<",\"buffer_index\":"<<runtime.status.buffer_index<<",\"buffers\":"<<quote(hex(runtime.status.buffers,sizeof(runtime.status.buffers)))<<",\"saved\":"<<quote(hex(settings.saved.data(),33))<<",\"fields\":"<<quote(hex(&settings.fields,62))<<",\"caches\":"<<quote(hex(net.saved_ip.data(),16)+hex(net.saved_port.data(),6)+hex(net.saved_uuid.data(),9))<<",\"cache_copies_equal\":"<<(net.saved_ip==nb.saved_ip&&net.saved_ip==dhz.saved_ip&&net.saved_port==nb.saved_port&&net.saved_port==dhz.saved_port&&net.saved_uuid==nb.saved_password&&net.saved_uuid==dhz.saved_password?"true":"false")<<",\"registry\":{";
+ bool first=true;for(const auto& item:e.registry){if(!first)out<<',';first=false;out<<quote(item.first)<<':'<<quote(hex(item.second.data(),33));}out<<"},\"events\":[";for(std::size_t i=0;i<e.events.size();++i){if(i)out<<',';out<<e.events[i];}out<<"]}";const auto text=out.str();if(text.size()+1>capacity)return 3;std::memcpy(output,text.c_str(),text.size()+1);return 0;
+}catch(...){return 4;}}

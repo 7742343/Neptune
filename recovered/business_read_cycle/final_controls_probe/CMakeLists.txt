@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(NeptuneFinalControlsProbe LANGUAGES CXX)
+add_library(final_controls_probe SHARED ../final_controls_probe.cpp ../final_controls.cpp ../../ui_interaction/keys.cpp)
+target_compile_features(final_controls_probe PUBLIC cxx_std_20)
+target_compile_options(final_controls_probe PRIVATE -Wall -Wextra -Wpedantic -Werror -msse4.1 -ffp-contract=off -frounding-math)
+if(MINGW)
+  target_link_options(final_controls_probe PRIVATE -static)
+endif()

@@ -1,0 +1,6 @@
+// Original numeric resource IDs and language IDs; reusable build description.
+LANGUAGE 0x04, 0x02
+101 ICON "icon_101.ico"
+
+LANGUAGE 0x09, 0x01
+1 24 "MANIFEST_1_1033.xml"

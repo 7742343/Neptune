@@ -1,0 +1,108 @@
+{
+  "original_resources": [
+    {
+      "path": [
+        3,
+        1,
+        2052
+      ],
+      "kind": "ICON",
+      "rva": 6357288,
+      "file_offset": 1257256,
+      "size": 1128,
+      "sha256": "5dd38757c8191d8ae0f43d2f7a40c8cdda0316aa73fb88efea67a83f79a74e36",
+      "file": "resources/ICON_1_2052.bin"
+    },
+    {
+      "path": [
+        3,
+        2,
+        2052
+      ],
+      "kind": "ICON",
+      "rva": 6358432,
+      "file_offset": 1258400,
+      "size": 2440,
+      "sha256": "f2ce779c1651d3e23c6f016f799678da521a63884659c60c4745454d4c522495",
+      "file": "resources/ICON_2_2052.bin"
+    },
+    {
+      "path": [
+        3,
+        3,
+        2052
+      ],
+      "kind": "ICON",
+      "rva": 6360888,
+      "file_offset": 1260856,
+      "size": 4264,
+      "sha256": "ca216ce3b27adfe83b94f16c91dbc44ff5d607fa0d52e294c15c505f3eef57cf",
+      "file": "resources/ICON_3_2052.bin"
+    },
+    {
+      "path": [
+        3,
+        4,
+        2052
+      ],
+      "kind": "ICON",
+      "rva": 6365168,
+      "file_offset": 1265136,
+      "size": 9640,
+      "sha256": "de1e6541bd9964ae57d6504fdd02659d4de7eb2193c525a7021b74bc4c24ff66",
+      "file": "resources/ICON_4_2052.bin"
+    },
+    {
+      "path": [
+        14,
+        101,
+        2052
+      ],
+      "kind": "GROUP_ICON",
+      "rva": 6374824,
+      "file_offset": 1274792,
+      "size": 62,
+      "sha256": "ad4a5aad6219f3a1fce97f7b45e787ca6947e9af37c4ee39698934208aeffa45",
+      "file": "resources/GROUP_ICON_101_2052.bin"
+    },
+    {
+      "path": [
+        24,
+        1,
+        1033
+      ],
+      "kind": "MANIFEST",
+      "rva": 6374904,
+      "file_offset": 1274872,
+      "size": 392,
+      "sha256": "165c5c883fd4fd36758bcba6baf2faffb77d2f4872ffd5ee918a16f91de5a8a8",
+      "file": "resources/MANIFEST_1_1033.xml"
+    }
+  ],
+  "count": 6,
+  "icon": {
+    "file": "resources/icon_101.ico",
+    "image_count": 4,
+    "dimensions": [
+      [
+        16,
+        16
+      ],
+      [
+        24,
+        24
+      ],
+      [
+        32,
+        32
+      ],
+      [
+        48,
+        48
+      ]
+    ],
+    "sha256": "776a56372500326f047c24d44eb581134dd071644222c41dd3e39677d6c70091"
+  },
+  "rc_file": "resources/NeptuneRecoveredResources.rc",
+  "verification": "All 6 raw resources exactly match sample bytes and earlier inventory; ICO payloads match all 4 original image resources; manifest XML parsed"
+}

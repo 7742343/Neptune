@@ -1,0 +1,17 @@
+# Local build and install output
+/build-local/
+/dist-local/
+/build/
+/cmake-build-*/
+
+# CMake-generated state
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+install_manifest.txt
+
+# Common editor and OS files
+.vs/
+.idea/
+.DS_Store
+Thumbs.db

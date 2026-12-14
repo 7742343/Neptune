@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(neptune_status_text LANGUAGES CXX)
+add_library(neptune_status_text status_text.cpp)
+target_compile_features(neptune_status_text PUBLIC cxx_std_17)
+target_include_directories(neptune_status_text PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+add_executable(status_text_probe probe.cpp)
+target_link_libraries(status_text_probe PRIVATE neptune_status_text)
