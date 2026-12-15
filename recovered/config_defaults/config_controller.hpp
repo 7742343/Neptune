@@ -1,12 +1,19 @@
 #pragma once
 #include "config_tables.hpp"
+#include "config_file.hpp"
 
 namespace neptune::config {
+enum class ImportResult { success, failed, rollback_failed };
 struct ControllerEnvironment {
     TableEnvironment tables;
     bool (*write_file)(void*,const char*,const void*,std::uint32_t);
     void (*delete_registry)(void*,const char*);
     void (*notify)(void*,const char16_t*);
+    // The local store always reads one snapshot and publishes one complete file.
+    bool (*read_fields)(void*,const FileRequest*,std::size_t) = nullptr;
+    bool (*write_fields)(void*,const FileSetting*,std::size_t) = nullptr;
+    // Persist a validated import before exposing any of it to the live controller.
+    ImportResult (*commit_settings)(void*,const FileRequest*,std::size_t) = nullptr;
 };
 // After register_tables(), bindings point into storage. Keep this object at a
 // stable address; do not copy it to move a running configuration.

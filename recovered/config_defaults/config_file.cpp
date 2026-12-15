@@ -1,5 +1,6 @@
 #include "config_file.hpp"
 #include <cstring>
+#include <limits>
 namespace neptune::config {
 namespace {
 struct Record {std::size_t name_begin,name_end,payload_begin,payload_size,next;};
@@ -30,6 +31,46 @@ void append32(std::vector<std::uint8_t>& out,std::uint32_t value) {
     for(unsigned i=0;i<4;++i)out.push_back(static_cast<std::uint8_t>(value>>(i*8)));
 }
 }
+bool valid_records(Bytes file) {
+    Record record{};
+    for (std::size_t pos = 0; pos < file.size; pos = record.next) {
+        if (!next_record(file, pos, record)) return false;
+    }
+    return true;
+}
+
+bool update_records(Bytes file, const FileSetting* updates, std::size_t count,
+                    std::vector<std::uint8_t>& result) {
+    // Preserve unrelated records byte for byte. A malformed tail must never be
+    // silently dropped when rewriting a configuration from another version.
+    std::vector<std::uint8_t> output;
+    Record record{};
+    for (std::size_t pos = 0; pos < file.size; pos = record.next) {
+        if (!next_record(file, pos, record)) return false;
+        bool replaced = false;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (same_name(file, record, updates[i].name)) { replaced = true; break; }
+        }
+        if (!replaced) output.insert(output.end(), file.data + pos, file.data + record.next);
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& field = updates[i];
+        const std::string_view name(field.name);
+        if (name.empty() || name.back() == '>' || name.find(">>>>") != name.npos ||
+            (field.size && !field.data)) return false;
+        const auto next_size = std::uint64_t(output.size()) + name.size() + 12 + field.size;
+        if (next_size > std::numeric_limits<std::uint32_t>::max()) return false;
+        output.insert(output.end(), name.begin(), name.end());
+        append32(output, 0x3e3e3e3eu);
+        append32(output, field.size);
+        auto* bytes = static_cast<const std::uint8_t*>(field.data);
+        if (field.size) output.insert(output.end(), bytes, bytes + field.size);
+        append32(output, 0x3c3c3c3cu);
+    }
+    result.swap(output);
+    return true;
+}
+
 bool read_record(Bytes file,std::string_view name,void* destination,
                  std::uint32_t capacity,bool exact_size) {
     std::size_t begin=0;

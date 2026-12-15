@@ -91,7 +91,10 @@ bool capture_changed(Table& t) noexcept {
     return changed;
 }
 void flush_changed(Table& t,const char* name,const TableEnvironment& env) {
-    if(capture_changed(t)) env.write_registry(env.context,name,t.slots.data(),0x800);
+    const auto previous = t.slots;
+    if (capture_changed(t) && !env.write_registry(env.context,name,t.slots.data(),0x800)) {
+        t.slots = previous; // Keep the change pending for the next save attempt.
+    }
 }
 void merge_slots(Table& t,const std::array<Slot,256>& incoming,const TableEnvironment& env) {
     for(const auto& s:incoming) {

@@ -1,10 +1,35 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 #include <vector>
 namespace neptune::config {
 struct Bytes { const std::uint8_t* data; std::size_t size; };
+// Both directions share a field list. Reads target an unbound scratch object.
+template<class T> struct FileField {
+    const char* name;
+    T* data;
+    std::uint32_t size;
+    bool legacy_index = false;
+};
+using FileSetting = FileField<const void>;
+using FileRequest = FileField<void>;
+
+// Legacy files stored a second 16-bit value next to the selected index.
+template<class Reader> bool read_field(const FileRequest& field, Reader read) {
+    if (read(field.name, field.data, field.size)) return true;
+    if (!field.legacy_index || field.size != sizeof(std::uint16_t)) return false;
+    std::uint16_t pair[2]{};
+    if (!read(field.name, pair, sizeof(pair))) return false;
+    std::memcpy(field.data, pair, field.size);
+    return true;
+}
+
+bool valid_records(Bytes file);
+bool update_records(Bytes file, const FileSetting* updates, std::size_t count,
+                    std::vector<std::uint8_t>& result);
+
 // Neptune.conf records: name + >>>> + uint32_le size + payload + <<<<.
 // These functions implement the parsing/rewrite bodies of B153C/B16F8,
 // separated from original B4BD0/B4D04 file I/O and allocation boundaries.

@@ -18,6 +18,12 @@ struct FileApi {
     void (*remove)(void*,const char*);
     std::uint8_t* (*allocate)(void*,std::size_t); // Must not return null.
     void (*release)(void*,std::uint8_t*);
+    // Optional for read-only adapters. A failed configuration save never falls
+    // back to opening the destination for truncation. Only remove owned temps.
+    bool (*last_open_missing)(void*) = nullptr;
+    FileHandle (*create_temp)(void*,const char* destination,std::string& temp) = nullptr;
+    bool (*flush_close)(void*,FileHandle) = nullptr; // consumes the handle even on failure
+    bool (*publish)(void*,const char* temp,const char* destination,bool replace) = nullptr;
 };
 // B4BD0 and B4D04. Failed read leaves both caller outputs untouched.
 bool read_whole_file(const FileApi&,const void* path,bool wide,std::uint8_t*& output,std::uint32_t& size);

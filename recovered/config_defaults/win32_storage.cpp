@@ -1,4 +1,5 @@
 #include "win32_storage.hpp"
+#include <atomic>
 #include <cstdlib>
 
 namespace neptune::config {
@@ -10,6 +11,32 @@ FileHandle open(void*,const void* path,bool wide,bool write) {
     const auto h=wide?CreateFileW(static_cast<const wchar_t*>(path),access,sharing,nullptr,mode,FILE_ATTRIBUTE_NORMAL,nullptr)
                      :CreateFileA(static_cast<const char*>(path),access,sharing,nullptr,mode,FILE_ATTRIBUTE_NORMAL,nullptr);
     return reinterpret_cast<FileHandle>(h);
+}
+bool last_open_missing(void*) {
+    return GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+FileHandle create_temp(void*, const char* destination, std::string& temp) {
+    static std::atomic<unsigned long> serial{0};
+    const auto prefix = std::string(destination) + ".tmp." + std::to_string(GetCurrentProcessId()) + ".";
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        temp = prefix + std::to_string(++serial);
+        const auto file = CreateFileA(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) return reinterpret_cast<FileHandle>(file);
+        if (GetLastError() != ERROR_FILE_EXISTS) break;
+    }
+    return invalid_file;
+}
+bool flush_close(void*, FileHandle file) {
+    const auto handle = reinterpret_cast<HANDLE>(file);
+    const bool flushed = FlushFileBuffers(handle) != 0;
+    return CloseHandle(handle) != 0 && flushed;
+}
+bool publish(void*, const char* temp, const char* destination, bool replace) {
+    // A concurrent first save must never be overwritten by our stale empty snapshot.
+    DWORD flags = MOVEFILE_WRITE_THROUGH;
+    if (replace) flags |= MOVEFILE_REPLACE_EXISTING;
+    return MoveFileExA(temp, destination, flags) != 0;
 }
 bool size(void*,FileHandle h,std::uint64_t* result) {
     LARGE_INTEGER n{};
@@ -49,7 +76,10 @@ std::int32_t delete_value(void* p,recovered::RegistryArea area,const char* name)
     return RegDeleteKeyValueA(c.registry_root,c.registry_subkey,name);
 }
 }
-FileApi make_win32_file_api(Win32StorageContext& c){return {&c,open,size,read,write,close,remove,allocate,release};}
+FileApi make_win32_file_api(Win32StorageContext& c) {
+    return {&c,open,size,read,write,close,remove,allocate,release,
+            last_open_missing,create_temp,flush_close,publish};
+}
 recovered::StartupEnvironment make_win32_config_registry(Win32StorageContext& c) {
     return {&c,nullptr,get_binary,set_binary,delete_value,nullptr,nullptr};
 }
