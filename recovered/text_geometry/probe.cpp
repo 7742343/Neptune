@@ -1,24 +1,5 @@
-// Test-only ABI. The product geometry uses the real reconstructed font and atlas.
-#include "text_geometry.hpp"
-#include "../resource_core/atlas_cpu.hpp"
-#include <cstring>
-namespace F=neptune::font;namespace G=neptune::geometry;namespace R=neptune::resource_core;
-using Upload=void(*)(void*,unsigned,unsigned,unsigned,unsigned,const std::uint8_t*,unsigned);
-struct Inputs {F::FontGroup* groups;F::RasterContext* font;std::uint32_t* staging;R::BitmapAtlasAllocator::Words* words;Upload upload;void* user;std::uint64_t lookup_only;G::Buffers* geometry;G::TextScratch* scratch;std::uint32_t colors[4];float radius;std::uint16_t flags,reserved;};
-static_assert(sizeof(Inputs)==96 && offsetof(Inputs,geometry)==56);
-static_assert(sizeof(G::Buffers)==80 && sizeof(G::TextScratch)==32);
-namespace {
-void test_fail(void*,const char*){throw 7;}
-struct Fail final:R::FailurePolicy{void fail(const R::Failure&) override{throw 7;}};
-struct Atlas final:R::AtlasBackend{
-    Inputs& in;Fail policy;R::BitmapAtlasAllocator allocator;
-    explicit Atlas(Inputs& i):in(i),allocator(policy,*i.words){}
-    ~Atlas(){*in.words=allocator.words();}
-    R::AtlasPosition reserve(std::uint16_t w,std::uint16_t h) override{return allocator.reserve(w,h);}
-    void upload(const R::RgbaUpload& r) override{in.upload(in.user,r.position.x,r.position.y,r.width,r.height,r.rgba,r.row_pitch);}
-};
-float as_float(std::uint64_t n){auto v=static_cast<std::uint32_t>(n);float f;std::memcpy(&f,&v,4);return f;}
-}
+#include "probe_support.hpp"
+using namespace geometry_test;
 extern "C" std::uint64_t cache_probe(unsigned,std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t,const F::RasterMemory*);
 extern "C" __declspec(dllexport) std::uint64_t geometry_probe(unsigned mode,std::uint64_t a,std::uint64_t b,std::uint64_t c,std::uint64_t d,std::uint64_t e,const F::RasterMemory* memory){
     if(mode<27)return cache_probe(mode,a,b,c,d,e,memory);

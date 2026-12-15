@@ -29,6 +29,58 @@ if(WIN32)
   endif()
 endif()
 
+# These targets have no dependency on the application or its startup sequence.
+function(strict_check target)
+  target_compile_features(${target} PRIVATE cxx_std_17)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /WX /permissive- /utf-8 /fp:strict)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
+  endif()
+endfunction()
+
+if(WIN32)
+  set(startup "${modules}/startup_local")
+  add_library(paths_fixture SHARED "${startup}/startup_paths_probe.cpp" "${startup}/startup_paths.cpp")
+  add_executable(paths_tests startup_paths.cpp)
+  target_link_libraries(paths_tests PRIVATE paths_fixture)
+  add_executable(paths_native_tests "${startup}/startup_paths_native_probe.cpp" "${startup}/startup_paths.cpp")
+  add_executable(windows_fonts_tests windows_fonts.cpp "${startup}/startup_win32.cpp")
+  target_include_directories(windows_fonts_tests PRIVATE "${startup}")
+  target_link_libraries(windows_fonts_tests PRIVATE shell32)
+  foreach(target paths_fixture paths_tests paths_native_tests windows_fonts_tests)
+    strict_check(${target})
+  endforeach()
+  add_test(NAME startup_paths_boundaries COMMAND paths_tests)
+  add_test(NAME startup_paths_native COMMAND paths_native_tests)
+  add_test(NAME windows_language_fonts COMMAND windows_fonts_tests)
+
+  add_subdirectory("${modules}/graphics_math" math EXCLUDE_FROM_ALL)
+  add_executable(graphics_math_tests graphics_math.cpp)
+  target_link_libraries(graphics_math_tests PRIVATE neptune_graphics_math)
+  strict_check(graphics_math_tests)
+  add_test(NAME graphics_trig COMMAND graphics_math_tests)
+
+  add_subdirectory("${modules}/shapes" shapes EXCLUDE_FROM_ALL)
+  add_executable(shapes_tests shapes.cpp)
+  target_link_libraries(shapes_tests PRIVATE neptune_shapes shape_probe)
+  set_target_properties(shape_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+  strict_check(neptune_shapes)
+  strict_check(shape_probe)
+  strict_check(shapes_tests)
+  foreach(scenario atlas images polygons strokes growth probe)
+    add_test(NAME shapes_${scenario} COMMAND shapes_tests ${scenario})
+  endforeach()
+
+  # Pass relative paths to this narrow-string test executable on Unicode checkouts.
+  get_filename_component(asset_root "${modules}" ABSOLUTE)
+  file(RELATIVE_PATH relative_root "${CMAKE_CURRENT_BINARY_DIR}" "${asset_root}")
+  add_custom_target(software_render_check ALL DEPENDS shape_gpu_probe)
+  add_test(NAME shapes_software_render COMMAND shape_gpu_probe
+           "${relative_root}/assets/fonts/nepfont.decoded.ttf" "${relative_root}/shaders"
+           "shapes-$<CONFIG>.ppm")
+endif()
+
 # Keep the C++ checks usable on machines without a Python installation.
 find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

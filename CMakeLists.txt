@@ -12,7 +12,7 @@ if(NEPTUNE_BUILD_CORE)
   add_subdirectory("${NEPTUNE_SOURCE_ROOT}/integration_core")
 endif()
 
-option(BUILD_TESTING "Build standalone configuration and resource checks" OFF)
+option(BUILD_TESTING "Build standalone configuration, resource, path and graphics checks" OFF)
 if(BUILD_TESTING)
   enable_testing()
   add_subdirectory(tests)

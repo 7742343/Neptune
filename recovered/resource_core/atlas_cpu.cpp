@@ -1,5 +1,6 @@
 #include "atlas_cpu.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <exception>
 #include <limits>
@@ -52,6 +53,11 @@ AtlasPosition BitmapAtlasAllocator::reserve(std::uint16_t pixel_width, std::uint
 }
 
 BuiltinAtlasMetadata load_builtin_atlas_pixels(AtlasBackend& atlas) {
+    std::array<std::uint32_t, 32 * 31> pixels;
+    return load_builtin_atlas_pixels(atlas, pixels.data());
+}
+
+BuiltinAtlasMetadata load_builtin_atlas_pixels(AtlasBackend& atlas, std::uint32_t* pixels) {
     BuiltinAtlasMetadata metadata;
     const std::uint32_t white = 0xffffffffu;
     const auto white_at = atlas.reserve(1, 1);
@@ -61,7 +67,7 @@ BuiltinAtlasMetadata load_builtin_atlas_pixels(AtlasBackend& atlas) {
     };
     atlas.upload({white_at, 1, 1, reinterpret_cast<const std::uint8_t*>(&white), 4});
     const auto triangle_at = atlas.reserve(32, 31);
-    std::array<std::uint32_t, 32 * 31> pixels{};
+    std::fill_n(pixels, 32 * 31, 0u);
     for (std::uint32_t row = 0; row < 31; ++row) {
         const auto left = (32u - row) / 2u;
         for (std::uint32_t column = 0; column < row; ++column) {
@@ -74,7 +80,7 @@ BuiltinAtlasMetadata load_builtin_atlas_pixels(AtlasBackend& atlas) {
             static_cast<float>(triangle_at.x + row + 1u + left) * TextureIndex::uv_scale, v
         };
     }
-    atlas.upload({triangle_at, 32, 31, reinterpret_cast<const std::uint8_t*>(pixels.data()), 128});
+    atlas.upload({triangle_at, 32, 31, reinterpret_cast<const std::uint8_t*>(pixels), 128});
     return metadata;
 }
 

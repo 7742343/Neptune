@@ -54,8 +54,8 @@ int main(int argc,char** argv){try{
     auto* groups=static_cast<F::FontGroup*>(alloc(512*96));std::memset(groups,0,512*96);std::uint32_t staging[1024]{};F::FontCache cache{groups,&raster,staging,memory,&counted};
     G::Point path[1440]{};G::Buffers geometry{};geometry.path=path;G::LineTextures lines{};G::initialize_line_textures(geometry,lines,staging,counted);G::TextScratch scratch{};scratch.now=12345678;scratch.clock_divisor=10000;
     G::rectangle(geometry,memory,{14,14},{626,304},0xff261f18,14,0xf0);
-    G::text(geometry,cache,scratch,{28,22},0xfff6e6c9,0xff000000,0,24,u"Original shape consumers",0,0x200);
-    G::text(geometry,cache,scratch,{28,62},0xffedcf93,0,0,18,u"Integer / fractional line width + original atlas",0,0);
+    G::text(geometry,cache,scratch,{28,22},0xfff6e6c9,0xff000000,0,24,u"2D geometry",0,0x200);
+    G::text(geometry,cache,scratch,{28,62},0xffedcf93,0,0,18,u"Integer and fractional strokes  /  textures and fills",0,0);
     for(unsigned n=0;n<8;++n){
         const float y=98.0f+n*23.0f,width=1.0f+n*0.5f;
         G::line(geometry,memory,lines,{28,y},{220,y+6},0xff7bc8f4,width);
@@ -75,7 +75,7 @@ int main(int argc,char** argv){try{
     G::arbitrary_quad(geometry,memory,quad,uvs,0xffffffff);
     const std::uint32_t triangle_indices[]={0,1,2};G::triangle_edges(geometry,memory,triangle,triangle_indices,3,0xffe8f0ff,0.5f);
     N::State notifications;notifications.now=10000000;N::MemoryApi notification_memory{&heap,[](void* p,std::size_t n){return static_cast<char16_t*>(Heap::allocate(p,n));},[](void* p,char16_t* q){Heap::release(p,q);},[](void*,std::uint32_t ms){Sleep(ms);}};
-    N::push(notifications,notification_memory,u"\u914d\u7f6e\u5df2\u4fdd\u5b58 / restored notification",nullptr);
+    N::push(notifications,notification_memory,u"\u7ed8\u56fe\u6d4b\u8bd5 / render preview",nullptr);
     G::NotificationBinding binding{&geometry,&cache,&scratch};const auto graphics=G::notification_renderer(binding);
     const auto vertices_before=geometry.vertex_cursor-geometry.vertex_base;
     N::render(notifications,notification_memory,{620,16,18,0xfff0e8da,0xff392e25},graphics);
@@ -107,7 +107,15 @@ int main(int argc,char** argv){try{
     ctx.p->IASetInputLayout(layout.p);ctx.p->IASetVertexBuffers(0,1,&vertices.p,&stride,&offset);ctx.p->IASetIndexBuffer(indices.p,DXGI_FORMAT_R32_UINT,0);ctx.p->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx.p->VSSetShader(vertex_shader.p,nullptr,0);ctx.p->VSSetConstantBuffers(0,1,&projection.p);ctx.p->PSSetShader(pixel_shader.p,nullptr,0);ctx.p->PSSetShaderResources(0,1,&texture_view);ctx.p->PSSetSamplers(0,1,&sampler_state.p);
     auto draw=[&](){const float clear[4]={0,0,0,0};ctx.p->ClearRenderTargetView(view.p,clear);ctx.p->DrawIndexed(static_cast<UINT>(index_count),0,0);ctx.p->CopyResource(readback.p,target.p);D3D11_MAPPED_SUBRESOURCE mapped{};hr(ctx.p->Map(readback.p,0,D3D11_MAP_READ,0,&mapped),"Readback pixels");std::vector<std::uint8_t> out(640*320*4);for(unsigned y=0;y<320;++y)std::memcpy(out.data()+y*640*4,static_cast<const std::uint8_t*>(mapped.pData)+y*mapped.RowPitch,640*4);ctx.p->Unmap(readback.p,0);return out;};
     const auto image=draw();check(image==draw(),"Repeated draw byte-identical readback");std::size_t nonzero=0;for(std::size_t i=3;i<image.size();i+=4)if(image[i])++nonzero;check(nonzero>10000,"Visible pixels");
-    std::ofstream ppm(argv[3],std::ios::binary);check(bool(ppm),"Image output");ppm<<"P6\n640 320\n255\n";for(std::size_t i=0;i<image.size();i+=4)ppm.write(reinterpret_cast<const char*>(image.data()+i),3);ppm.close();
+    // The background alone covers most of the frame. Also verify the primitives themselves.
+    const auto pixel = [&](unsigned x, unsigned y) { return image.data() + (640*y+x)*4; };
+    check(pixel(100,100)[0] > 80 && pixel(100,261)[0] > 200, "Integer and fractional strokes");
+    check(pixel(300,145)[2] > 140 && pixel(380,140)[1] > 120, "Triangle and quad fills");
+    check(pixel(250,245)[2] > 180 && pixel(360,230)[2] < 60, "Hollow rectangle");
+    check(pixel(461,105)[2] < 60 && pixel(525,140)[2] > 100 &&
+          pixel(590,163)[0] > pixel(470,107)[0] + 100, "Rounded image and gradient");
+    check(pixel(515,272)[1] > pixel(480,235)[1] + 100, "Mapped quad");
+    std::ofstream ppm(argv[3],std::ios::binary);check(bool(ppm),"Image output");ppm<<"P6\n640 320\n255\n";for(std::size_t i=0;i<image.size();i+=4)ppm.write(reinterpret_cast<const char*>(image.data()+i),3);ppm.close();check(bool(ppm),"Image write");
     notifications.now+=0x5f60810ULL;const auto prior_count=geometry.vertex_cursor-geometry.vertex_base;N::render(notifications,notification_memory,{620,16,18,0xfff0e8da,0xff392e25},graphics);check(notifications.allocated==0,"Notification expiry releases text");check(geometry.vertex_cursor-geometry.vertex_base==prior_count,"Expired notification emits no geometry");
     for(unsigned i=0;i<512;++i)if(groups[i].occupied){memory.release(memory.user,groups[i].glyphs);memory.release(memory.user,groups[i].bitmap);}
     for(void* p:{static_cast<void*>(groups),static_cast<void*>(raster.points),static_cast<void*>(raster.curves),static_cast<void*>(raster.edges),static_cast<void*>(raster.coverage),static_cast<void*>(raster.scratch),static_cast<void*>(geometry.vertex_base),static_cast<void*>(geometry.index_base),static_cast<void*>(geometry.normals),static_cast<void*>(scratch.glyphs)})memory.release(memory.user,p);

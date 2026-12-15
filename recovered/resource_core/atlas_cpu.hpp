@@ -31,6 +31,8 @@ struct BuiltinAtlasMetadata {
 // Real pixel generator from RVA 0x7eda8, using the supplied real AtlasBackend.
 // Does not clear the existing allocator and does not fabricate a successful upload.
 BuiltinAtlasMetadata load_builtin_atlas_pixels(AtlasBackend& atlas);
+// Shared staging variant. The caller provides at least 32 * 31 RGBA pixels.
+BuiltinAtlasMetadata load_builtin_atlas_pixels(AtlasBackend& atlas, std::uint32_t* pixels);
 
 struct AtlasUploadBox {
     std::uint32_t left, top, front, right, bottom, back;

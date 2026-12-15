@@ -39,6 +39,7 @@ float arc_acos(float value){
     return _mm_cvtss_f32(_mm_or_ps(_mm_and_ps(inner,small),_mm_andnot_ps(small,outer)));
 }
 void reserve(Buffers& b,const font::RasterMemory& m,std::uint32_t ni,std::uint32_t nv,Vertex** outv,std::uint32_t** outi){
+    // A frame reset moves the cursors back to the base without releasing storage.
     const auto needv=address(b.vertex_cursor)+std::uint64_t(nv)*20;
     if(needv>address(b.vertex_end)){
         auto* old=b.vertex_base;
@@ -46,7 +47,8 @@ void reserve(Buffers& b,const font::RasterMemory& m,std::uint32_t ni,std::uint32
         b.vertex_base=static_cast<Vertex*>(m.allocate(m.user,static_cast<std::size_t>(bytes)));
         b.vertex_end=reinterpret_cast<std::uint8_t*>(address(b.vertex_base)+bytes);
         const auto used=difference(b.vertex_cursor,old)/20;
-        if(used){std::memcpy(b.vertex_base,old,static_cast<std::size_t>(used*20));m.release(m.user,old);}
+        if(used)std::memcpy(b.vertex_base,old,static_cast<std::size_t>(used*20));
+        if(old)m.release(m.user,old);
         b.vertex_cursor=reinterpret_cast<Vertex*>(address(b.vertex_base)+used*20);
         if(outv)*outv=b.vertex_cursor;
     }
@@ -57,7 +59,8 @@ void reserve(Buffers& b,const font::RasterMemory& m,std::uint32_t ni,std::uint32
         b.index_base=static_cast<std::uint32_t*>(m.allocate(m.user,static_cast<std::size_t>(bytes)));
         b.index_end=reinterpret_cast<std::uint8_t*>(address(b.index_base)+bytes);
         const auto used=difference(b.index_cursor,old)>>2;
-        if(used){std::memcpy(b.index_base,old,static_cast<std::size_t>(used*4));m.release(m.user,old);}
+        if(used)std::memcpy(b.index_base,old,static_cast<std::size_t>(used*4));
+        if(old)m.release(m.user,old);
         b.index_cursor=reinterpret_cast<std::uint32_t*>(address(b.index_base)+used*4);
         if(outi)*outi=b.index_cursor;
     }
