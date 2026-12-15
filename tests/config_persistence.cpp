@@ -384,6 +384,51 @@ Bytes view(const Buffer& b) { return {b.data(),b.size()}; }
 constexpr std::size_t version_offset = sizeof(format_record) - 1 + 8;
 constexpr std::size_t body_offset = version_offset + 12;
 
+void conflicting_records() {
+    const auto good = saved();
+    const Buffer legacy(good.begin() + body_offset, good.end());
+    const std::uint16_t other = 2;
+    const auto duplicate = rewrite_record({}, "pubg_ar_preset_index",
+                                          {reinterpret_cast<const Byte*>(&other), sizeof(other)});
+    Store s;
+    s.file = legacy;
+    s.file.insert(s.file.end(), duplicate.begin(), duplicate.end());
+    s.present = true;
+    s.backup = good;
+    const auto before = s.file;
+    auto store = s.local();
+    const auto env = make_local_environment(store);
+    const auto preview = inspect_config_files(store);
+    check(preview.primary.issue == FileIssue::conflicting_records && preview.backup.ok() &&
+          preview.recovery.ok() && !s.writer && !s.writes && !s.damaged, "conflict preview");
+    Controller c{};
+    setup(c);
+    c.ar.selected = 0;
+    import_presets(c, 1, env);
+    check(!s.registry_calls && c.ar.selected == 0 && store.last_file_result.issue == FileIssue::conflicting_records,
+          "import selected a conflicting field");
+    export_presets(c, 1, env);
+    check(!s.commits && s.file == before && s.backup == good && !s.writer, "export replaced conflicting data");
+    const FileSetting updates[]{{"option", "one", 3}, {"option", "two", 3}};
+    Buffer destination{42};
+    check(!update_config(view(good), updates, 2, destination) && destination == Buffer{42},
+          "ambiguous batch was serialized");
+
+    // The read-only preview must not carry over a stale recovery decision.
+    s.damaged = Buffer{1,2};
+    check(restore_config_backup(store).issue == FileIssue::conflict && s.file == before &&
+          s.damaged == Buffer{1,2}, "changed damaged copy overwritten after preview");
+    s.fault = Fault::open;
+    s.fault_part = ConfigPart::damaged;
+    const auto blocked = inspect_config_files(store).recovery;
+    check(blocked.part == ConfigPart::damaged && blocked.issue == FileIssue::read_failed,
+          "unreadable damaged copy ignored");
+    s.fault = Fault::none;
+    s.damaged.reset();
+    check(restore_config_backup(store).ok() && s.file == good && s.backup == good && s.damaged == before,
+          "failed to preserve conflicting data during explicit recovery");
+}
+
 void versions() {
     const auto v1 = saved();
     check(config_format(view(v1)) == ConfigFormat::current, "missing format marker");
@@ -788,6 +833,7 @@ int main(int argc, char** argv) {
         else if (name == "initial_load") initial_load();
         else if (name == "concurrent_writes") concurrent_writes();
         else if (name == "versions") versions();
+        else if (name == "conflicting_records") conflicting_records();
         else if (name == "backup_failures") backup_failures();
         else if (name == "recovery") recovery();
         else if (name == "recovery_refusals") recovery_refusals();

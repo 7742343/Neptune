@@ -53,6 +53,9 @@ struct OwnedBuffer {
     const FileApi& api;
     std::uint8_t* ptr = nullptr;
     std::uint32_t size = 0;
+    explicit OwnedBuffer(const FileApi& files) : api(files) {}
+    OwnedBuffer(const OwnedBuffer&) = delete;
+    OwnedBuffer& operator=(const OwnedBuffer&) = delete;
     ~OwnedBuffer() { if (ptr) api.release(api.context, ptr); }
     Bytes view() const { return {ptr, size}; }
 };
@@ -73,6 +76,7 @@ FileIssue load_config(const ConfigPath& path, OwnedBuffer& data, bool require_sn
     if (status != ReadStatus::ok) return FileIssue::read_failed;
     const auto format = config_format(data.view());
     if (format == ConfigFormat::unsupported) return FileIssue::newer_version;
+    if (format == ConfigFormat::conflicting_records) return FileIssue::conflicting_records;
     if (format == ConfigFormat::malformed) return FileIssue::corrupt;
     if (require_snapshot && !complete_snapshot(data.view())) return FileIssue::invalid_fields;
     return FileIssue::none;
@@ -193,32 +197,59 @@ FileResult inspect_config(const LocalStore& store, ConfigPart part) {
     return {load_config(config_path(store, part), data, true), part};
 }
 
+namespace {
+struct RecoveryPlan {
+    OwnedBuffer primary, backup;
+    bool missing = false, save_damaged = false;
+    explicit RecoveryPlan(const FileApi& api) : primary{api}, backup{api} {}
+
+    FileResult inspect(const LocalStore& store, ConfigInspection* report = nullptr) {
+        const FileResult current{load_config(config_path(store, ConfigPart::primary), primary, true)};
+        missing = current.issue == FileIssue::missing;
+        const bool recoverable = missing || current.issue == FileIssue::corrupt ||
+            current.issue == FileIssue::invalid_fields || current.issue == FileIssue::conflicting_records;
+        // A read-only check reports both files. A restore can stop before opening
+        // the backup if the primary is healthy, unreadable or a newer version.
+        FileResult copy{FileIssue::missing, ConfigPart::backup};
+        if (report || recoverable) copy.issue = load_config(config_path(store, ConfigPart::backup), backup, true);
+        if (report) {
+            report->primary = current;
+            report->backup = copy;
+        }
+        if (current.ok()) return {FileIssue::healthy_primary};
+        if (!recoverable) return current;
+        if (!copy.ok()) return copy;
+        if (missing) return {};
+        // A previous restore may have saved this exact damaged file before failing.
+        const auto path = config_path(store, ConfigPart::damaged);
+        OwnedBuffer prior{store.files};
+        const auto read = read_bytes(store.files, path.c_str(), native_wide, prior.ptr, prior.size);
+        if (read == ReadStatus::failed) return {FileIssue::read_failed, ConfigPart::damaged};
+        if (read == ReadStatus::ok && !identical(primary.view(), prior.view()))
+            return {FileIssue::conflict, ConfigPart::damaged};
+        save_damaged = read == ReadStatus::missing;
+        return {};
+    }
+};
+} // namespace
+
+ConfigInspection inspect_config_files(const LocalStore& store) {
+    ConfigInspection report{};
+    report.recovery = RecoveryPlan(store.files).inspect(store, &report);
+    return report;
+}
+
 FileResult restore_config_backup(const LocalStore& store) {
     return with_writer(store, [&](const ConfigPath& path) -> FileResult {
-        const auto& api = store.files;
-        OwnedBuffer primary{api};
-        const auto status = load_config(path, primary, true);
-        if (status == FileIssue::none) return {FileIssue::healthy_primary};
-        const bool missing = status == FileIssue::missing;
-        if (!missing && status != FileIssue::corrupt && status != FileIssue::invalid_fields) return {status};
-        OwnedBuffer backup{api};
-        const auto issue = load_config(config_path(store, ConfigPart::backup), backup, true);
-        if (issue != FileIssue::none) return {issue, ConfigPart::backup};
-        if (!missing) {
-            // Keep the damaged original. A failed first attempt can be retried
-            // with its existing copy, but never replace an unrelated copy.
-            const auto damaged = config_path(store, ConfigPart::damaged);
-            OwnedBuffer prior{api};
-            const auto read = read_bytes(api, damaged.c_str(), native_wide, prior.ptr, prior.size);
-            if (read == ReadStatus::failed) return {FileIssue::read_failed, ConfigPart::damaged};
-            if (read == ReadStatus::ok && !identical(primary.view(), prior.view()))
-                return {FileIssue::conflict, ConfigPart::damaged};
-            if (read == ReadStatus::missing) {
-                const auto saved = publish_copy(api, damaged, primary.view(), false);
-                if (saved != FileIssue::none) return {saved, ConfigPart::damaged};
-            }
+        RecoveryPlan plan(store.files);
+        const auto result = plan.inspect(store);
+        if (!result.ok()) return result;
+        if (plan.save_damaged) {
+            const auto saved = publish_copy(store.files, config_path(store, ConfigPart::damaged),
+                                            plan.primary.view(), false);
+            if (saved != FileIssue::none) return {saved, ConfigPart::damaged};
         }
-        return {publish_copy(api, path, backup.view(), !missing)};
+        return {publish_copy(store.files, path, plan.backup.view(), !plan.missing)};
     });
 }
 

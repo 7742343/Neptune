@@ -36,7 +36,7 @@ bool write_whole_file(const FileApi&,const char* path,const void* data,std::uint
 enum class FileIssue {
     none, missing, read_failed, corrupt, newer_version, invalid_fields,
     read_only_adapter, lock_failed, create_failed, write_failed, flush_failed,
-    publish_failed, backup_rollback_failed, backup_available, healthy_primary, conflict
+    publish_failed, backup_rollback_failed, backup_available, healthy_primary, conflict, conflicting_records
 };
 enum class ConfigPart { primary, backup, damaged };
 struct FileResult {
@@ -53,9 +53,13 @@ struct LocalStore {
     void (*notify)(void*,const char16_t*);
     FileResult last_file_result{}; // most recent file operation, not registry status
 };
-// Both operations are independent of live settings and the registry. Recovery
-// requires an explicit call and never consumes the backup.
+// File checks are read-only. A preview cannot guarantee a future lock or write.
 FileResult inspect_config(const LocalStore&, ConfigPart);
+struct ConfigInspection {
+    FileResult primary, backup, recovery;
+};
+ConfigInspection inspect_config_files(const LocalStore&);
+// Recovery rechecks the files under the writer lock and never consumes the backup.
 FileResult restore_config_backup(const LocalStore&);
 bool read_file_setting(LocalStore&,const char*,void*,std::uint32_t,bool);
 bool write_file_setting(LocalStore&,const char*,const void*,std::uint32_t);

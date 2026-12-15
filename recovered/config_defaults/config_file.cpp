@@ -2,6 +2,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
 namespace neptune::config {
 namespace {
 struct Record {std::size_t name_begin,name_end,payload_begin,payload_size,next;};
@@ -53,11 +54,21 @@ void append32(std::vector<std::uint8_t>& out,std::uint32_t value) {
 ConfigFormat config_format(Bytes file) {
     if (!file.size || !file.data) return ConfigFormat::malformed;
     ConfigFormat format = ConfigFormat::legacy;
+    // Views borrow the file for this scan. Exact duplicates are unambiguous,
+    // but different payloads must not silently select the first matching record.
+    std::unordered_map<std::string_view, std::string_view> seen;
     Record record{};
     for (std::size_t pos = 0; pos < file.size; pos = record.next) {
         if (!next_record(file, pos, record) || record.name_begin == record.name_end)
             return ConfigFormat::malformed;
-        if (!same_name(file, record, format_record)) continue;
+        if (!same_name(file, record, format_record)) {
+            const auto* bytes = reinterpret_cast<const char*>(file.data);
+            const std::string_view name(bytes + record.name_begin, record.name_end - record.name_begin);
+            const std::string_view value(bytes + record.payload_begin, record.payload_size);
+            const auto [it, inserted] = seen.emplace(name, value);
+            if (!inserted && it->second != value) return ConfigFormat::conflicting_records;
+            continue;
+        }
         if (record.payload_size < 4) return ConfigFormat::malformed;
         const auto* header = file.data + record.payload_begin;
         const auto version = load32(header);
@@ -76,10 +87,14 @@ bool update_config(Bytes file, const FileSetting* updates, std::size_t count,
     if (!count || !updates) return false;
     for (std::size_t i = 0; i < count; ++i) {
         if (!updates[i].name || std::string_view(updates[i].name) == format_record) return false;
+        // A write batch must have one source of truth per field.
+        for (std::size_t j = 0; j < i; ++j) {
+            if (std::strcmp(updates[i].name, updates[j].name) == 0) return false;
+        }
     }
     if (file.size) {
         const auto format = config_format(file);
-        if (format == ConfigFormat::malformed || format == ConfigFormat::unsupported) return false;
+        if (format != ConfigFormat::legacy && format != ConfigFormat::current) return false;
         if (format == ConfigFormat::current) {
             Record header{};
             if (!next_record(file, 0, header)) return false;

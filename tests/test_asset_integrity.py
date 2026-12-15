@@ -10,6 +10,27 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import pack_local_png_resources as pack
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_decoded_pixels as pixels
+
+
+def font_fixture():
+    # Only the tables used by the metadata check are needed here.
+    names = {1: 'Fixture', 2: 'Regular', 5: 'Version 1.0', 6: 'Fixture-Regular'}
+    table = bytearray(struct.pack('>3H', 0, len(names), 6 + 12 * len(names)))
+    values = bytearray()
+    for key, text in names.items():
+        raw = text.encode('utf-16-be')
+        table += struct.pack('>6H', 3, 1, 0x409, key, len(raw), len(values))
+        values += raw
+    tables = {b'head': bytes(18) + struct.pack('>H', 1000),
+              b'maxp': bytes(4) + struct.pack('>H', 42), b'name': table + values}
+    directory = bytearray(struct.pack('>IH6x', 0x10000, len(tables)))
+    body = bytearray()
+    for tag, data in tables.items():
+        directory += struct.pack('>4s4xII', tag, 12 + 16 * len(tables) + len(body), len(data))
+        body += data
+    return bytes(directory + body)
 
 
 class ArchiveChecks(unittest.TestCase):
@@ -23,10 +44,12 @@ class ArchiveChecks(unittest.TestCase):
         self.png = pack.PNG_SIGNATURE + b'fixture'
         self.row = self.write_record('textures/test.png', self.png)
         self.row['name'] = 'test.png'
-        self.font = self.write_record('fonts/nepfont.decoded.ttf', b'font fixture')
+        self.font = self.write_record('fonts/nepfont.decoded.ttf', font_fixture())
         self.font['metadata'] = 'font_metadata.json'
         self.metadata = self.root / self.font['metadata']
-        self.metadata.write_text(json.dumps(self.font), encoding='utf-8')
+        self.facts = {'family': 'Fixture', 'style': 'Regular', 'version': 'Version 1.0',
+                      'postscript_name': 'Fixture-Regular', 'glyph_count': 42, 'units_per_em': 1000}
+        self.metadata.write_text(json.dumps({**self.font, **self.facts}), encoding='utf-8')
         self.write_index()
         count = patch.object(pack, 'PNG_COUNT', 1)
         count.start()
@@ -59,10 +82,49 @@ class ArchiveChecks(unittest.TestCase):
         self.metadata.write_text(json.dumps({**self.font, 'size': 0}), encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'metadata mismatch'):
             pack.run(self.root, check_only=True)
-        (self.root / self.font['file']).write_bytes(b'Font fixture')
+        (self.root / self.font['file']).write_bytes(b'x' + font_fixture()[1:])
         with self.assertRaisesRegex(ValueError, 'SHA-256'):
             pack.run(self.root, check_only=True)
         self.assertEqual(self.output.read_bytes(), expected)
+
+    def test_pixel_comparison_detects_wrong_output(self):
+        rgba = bytes([12, 34, 56, 59, 78, 90, 12, 60])
+        png = {'width': 2, 'height': 1, 'rgba_sha256': hashlib.sha256(rgba).hexdigest(),
+               'pixels_alpha_below_60': 1}
+        rows = [{**self.row, 'png': png}]
+        results = self.root / 'results.tsv'
+        results.write_text('0\t0.png\t1\t2\t1\t8\t\n', encoding='ascii')
+        output = self.root / '0.rgba'
+        output.write_bytes(rgba)
+        self.assertEqual(pixels.compare_pixels(self.root, rows), 2)
+        output.write_bytes(rgba[::-1])
+        with self.assertRaisesRegex(ValueError, 'RGBA checksum'):
+            pixels.compare_pixels(self.root, rows)
+        output.write_bytes(rgba)
+        png['pixels_alpha_below_60'] = 2
+        with self.assertRaisesRegex(ValueError, 'Alpha count'):
+            pixels.compare_pixels(self.root, rows)
+        results.write_text('', encoding='ascii')
+        with self.assertRaisesRegex(ValueError, 'Expected 1 results'):
+            pixels.compare_pixels(self.root, rows)
+
+    def test_metadata_matches_font_tables(self):
+        for key in self.facts:
+            with self.subTest(key=key):
+                changed = {**self.font, **self.facts, key: 'different'}
+                self.metadata.write_text(json.dumps(changed), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'metadata mismatch for ' + key):
+                    pack.verify_font(self.root, self.font)
+        self.assertFalse(self.output.exists())
+
+    def test_damaged_table(self):
+        data = font_fixture()
+        for raw in [data[:9], data[:-1], data.replace(b'maxp', b'head'), data.replace(b'name', b'gone')]:
+            font = self.write_record(self.font['file'], raw)
+            font['metadata'] = self.font['metadata']
+            self.metadata.write_text(json.dumps({**font, **self.facts}), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'font table'):
+                pack.verify_font(self.root, font)
 
     def test_invalid_entries(self):
         for changes, reason in (({'file': '../outside.png'}, 'Invalid PNG entry'),

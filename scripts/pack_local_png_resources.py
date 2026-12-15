@@ -56,13 +56,52 @@ def build_archive(assets, images):
     return header + payload
 
 
+def font_details(data):
+    """Read the specific TrueType tables used by the bundled font's metadata."""
+    if len(data) < 12 or data[:4] != b'\0\1\0\0':
+        raise ValueError('Invalid font table header')
+    count, = struct.unpack_from('>H', data, 4)
+    directory_end = 12 + count * 16
+    if directory_end > len(data):
+        raise ValueError('Incomplete font table directory')
+    tables = {}
+    for tag, start, size in struct.iter_unpack('>4s4xII', data[12:directory_end]):
+        if tag in tables or start < directory_end or start + size > len(data):
+            raise ValueError(f'Invalid font table {tag!r}')
+        tables[tag] = memoryview(data)[start:start+size]
+    for tag, minimum in ((b'head', 20), (b'maxp', 6), (b'name', 6)):
+        if tag not in tables or len(tables[tag]) < minimum:
+            raise ValueError(f'Missing or incomplete font table {tag!r}')
+    details = {'units_per_em': struct.unpack_from('>H', tables[b'head'], 18)[0],
+               'glyph_count': struct.unpack_from('>H', tables[b'maxp'], 4)[0]}
+    names = tables[b'name']
+    fmt, count, storage = struct.unpack_from('>3H', names)
+    if fmt != 0 or not 6 + 12 * count <= storage <= len(names):
+        raise ValueError('Invalid name font table')
+    fields = {1: 'family', 2: 'style', 5: 'version', 6: 'postscript_name'}
+    records = struct.iter_unpack('>6H', names[6:6 + 12 * count])
+    for platform, encoding, language, key, size, offset in records:
+        # The index uses the Windows English names, even on localized systems.
+        if (platform, encoding, language) != (3, 1, 0x409) or key not in fields:
+            continue
+        start = storage + offset
+        if not size or size % 2 or start + size > len(names) or fields[key] in details:
+            raise ValueError(f'Invalid font table name record {key}')
+        details[fields[key]] = bytes(names[start:start+size]).decode('utf-16-be')
+    if not all(field in details for field in fields.values()):
+        raise ValueError('Incomplete font table names')
+    return details
+
+
 def verify_font(assets, font):
     if font['file'] != 'fonts/nepfont.decoded.ttf' or font['metadata'] != 'font_metadata.json':
         raise ValueError('Unexpected font or metadata path')
-    checked_bytes(assets / font['file'], font)
+    data = checked_bytes(assets / font['file'], font)
     metadata = json.loads((assets / font['metadata']).read_text(encoding='utf-8-sig'))
-    for field in ('file', 'size', 'sha256'):
-        if metadata[field] != font[field]:
+    expected = {key: font[key] for key in ('file', 'size', 'sha256')}
+    expected.update(font_details(data))
+    for field, value in expected.items():
+        if not isinstance(metadata, dict) or metadata.get(field) != value:
             raise ValueError(f'Font metadata mismatch for {field}')
 
 

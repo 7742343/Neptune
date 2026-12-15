@@ -28,8 +28,9 @@ def legacy():
     return b''.join(record(name, bytes(size)) for name, size in fields.items())
 
 
-def versioned(version=1):
-    body = legacy()
+def versioned(version=1, body=None):
+    if body is None:
+        body = legacy()
     return record('__neptune_format', struct.pack('<II', version, zlib.crc32(body))) + body
 
 
@@ -66,6 +67,38 @@ class ConfigurationTool(unittest.TestCase):
         self.expect('--check', 0, '校验通过')
         self.expect('--restore', 1, '主文件正常')
         self.assertEqual(set(self.directory.iterdir()), {self.primary})
+
+    def test_damaged_copy_preflight(self):
+        self.primary.write_bytes(b'partial')
+        self.backup.write_bytes(versioned())
+        self.damaged.write_bytes(b'other data')
+        before = {p: p.read_bytes() for p in self.directory.iterdir()}
+        result = self.invoke('--check')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Neptune.conf.damaged', result.stdout)
+        self.assertNotIn('--restore', result.stdout)
+        self.expect('--restore', 1, '已有不同的损坏副本')
+        self.assertEqual({p: p.read_bytes() for p in self.directory.iterdir()}, before)
+        self.damaged.write_bytes(b'partial')
+        self.expect('--check', 1, '--restore')
+        self.expect('--restore', 0, '已恢复')
+        self.assertEqual(self.damaged.read_bytes(), b'partial')
+
+    def test_conflicting_records(self):
+        for encode in (lambda data: data, lambda data: versioned(body=data)):
+            same = encode(legacy() + record('other', bytes(7)))
+            ambiguous = encode(legacy() + record('other', b'changed'))
+            self.primary.write_bytes(same)
+            self.expect('--check', 0, '校验通过')
+            self.primary.write_bytes(ambiguous)
+            self.expect('--check', 1, '同名字段冲突')
+            self.assertEqual(self.primary.read_bytes(), ambiguous)
+            self.primary.unlink()
+            self.backup.write_bytes(ambiguous)
+            self.expect('--restore', 1, '同名字段冲突')
+            self.assertFalse(self.primary.exists())
+            self.assertEqual(self.backup.read_bytes(), ambiguous)
+            self.backup.unlink()
 
     def test_concurrent_recovery(self):
         self.backup.write_bytes(versioned())

@@ -29,6 +29,7 @@ const wchar_t* description(FileIssue issue) {
     case FileIssue::missing: return L"文件不存在";
     case FileIssue::read_failed: return L"无法读取，请检查路径、权限和文件占用情况";
     case FileIssue::corrupt: return L"文件为空、记录损坏或校验值不匹配";
+    case FileIssue::conflicting_records: return L"同名字段冲突，文件内存在不同的值";
     case FileIssue::newer_version: return L"文件版本较新，请使用支持该版本的工具";
     case FileIssue::invalid_fields: return L"缺少必要字段或字段长度有误";
     case FileIssue::lock_failed: return L"无法取得写入锁，请检查目录权限或稍后重试";
@@ -62,12 +63,11 @@ int wmain(int argc, wchar_t** argv) try {
     Win32StorageContext ctx{GetProcessHeap(),nullptr,nullptr,[](std::size_t){throw std::bad_alloc();}};
     const LocalStore store{make_win32_file_api(ctx),{},ConfigPath(argv[2]),nullptr,nullptr};
     if (mode == L"--check") {
-        const auto primary = inspect_config(store, ConfigPart::primary);
-        const auto backup = inspect_config(store, ConfigPart::backup);
+        const auto [primary, backup, recovery] = inspect_config_files(store);
         report(primary);
         report(backup);
-        if (backup.ok() && (primary.issue == FileIssue::missing || primary.issue == FileIssue::corrupt ||
-                            primary.issue == FileIssue::invalid_fields))
+        if (recovery.part == ConfigPart::damaged) report(recovery);
+        if (recovery.ok())
             message(L"备份通过校验。使用 --restore 可尝试恢复。\n");
         return primary.ok() && (backup.ok() || backup.issue == FileIssue::missing) ? 0 : 1;
     }

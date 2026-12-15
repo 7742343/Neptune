@@ -15,7 +15,7 @@ else()
 endif()
 foreach(scenario roundtrip live_export labels_and_indices initial_load
                  failures invalid retry rollback snapshot concurrent_writes
-                 versions backup_failures recovery recovery_refusals)
+                 versions conflicting_records backup_failures recovery recovery_refusals)
   add_test(NAME config_${scenario} COMMAND config_persistence_tests ${scenario})
 endforeach()
 if(WIN32)
@@ -88,6 +88,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME config_tool COMMAND "${Python3_EXECUTABLE}" -I -B
              "${CMAKE_CURRENT_SOURCE_DIR}/test_config_tool.py" "$<TARGET_FILE:config_file_tool>")
   endif()
+  add_custom_target(png_decoder_checks ALL DEPENDS neptune_png_probe)
+  add_test(NAME asset_decoded_pixels COMMAND "${Python3_EXECUTABLE}" -I -B -O
+           "${CMAKE_CURRENT_SOURCE_DIR}/test_decoded_pixels.py" "$<TARGET_FILE:neptune_png_probe>")
   add_test(NAME asset_integrity COMMAND "${Python3_EXECUTABLE}" -I -B
            "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/pack_local_png_resources.py" --check)
   add_test(NAME asset_failure_cases COMMAND "${Python3_EXECUTABLE}" -I -B -O
