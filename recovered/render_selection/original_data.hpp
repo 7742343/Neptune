@@ -1,5 +1,6 @@
 #pragma once
-#include "render_selection.hpp"
+#include "theme_record.hpp"
+#include <array>
 namespace neptune::render_selection {
 // Original 2E8360 table: literal text/colors only, not mapped executable code.
 inline constexpr std::array<ThemeRecord,20> original_themes{{

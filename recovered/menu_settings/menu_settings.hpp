@@ -1,19 +1,8 @@
 #pragma once
+#include "preferences.hpp"
 #include "../display_runtime/display_runtime.hpp"
 #include "../object_name_cache/object_name_cache.hpp"
-#include <array>
-#include <cstdint>
 namespace neptune::settings {
-struct Choice {std::int16_t count;std::uint16_t current,requested;};
-struct KeyChoice {std::uint16_t current,requested;};
-struct State {
-    Choice language,style;
-    KeyChoice menu_key,exit_key;
-    std::uint8_t fallback_font,popup_notifications,force_rebuild,producer_mode,mode;
-    std::uint32_t language_id;
-    std::array<std::int32_t,13> language_map;
-    std::array<std::uint8_t,13> fallback_supported;
-};
 struct Controls {std::uint8_t& menu_changed;std::uint8_t& exit_changed;};
 struct Environment {
     void* user;

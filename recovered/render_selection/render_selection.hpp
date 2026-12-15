@@ -1,12 +1,11 @@
 #pragma once
+#include "theme_record.hpp"
 #include "../menu_settings/menu_settings.hpp"
 #include "../display_runtime/remote_rectangle.hpp"
 #include "../render_options/render_options.hpp"
 #include "../render_metrics/render_metrics.hpp"
 #include "../ui_render/ui_render.hpp"
 namespace neptune::render_selection {
-struct ThemeRecord {const char16_t* native;const char16_t* fallback;std::uint32_t colors[6];};
-static_assert(sizeof(ThemeRecord)==40);
 // Exact reset widths from 2E87D0..2E87E8. Meanings of the three values have
 // not yet been established; their original identities are retained explicitly.
 struct WindowReset {std::uint16_t field_2e87d0;std::uint8_t preserved[6];std::uint64_t field_2e87d8,field_2e87e0;};

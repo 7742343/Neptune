@@ -39,6 +39,11 @@ function(strict_check target)
   endif()
 endfunction()
 
+add_executable(menu_appearance_tests menu_appearance.cpp "${modules}/ui_menu/config_binding.cpp")
+target_include_directories(menu_appearance_tests PRIVATE "${modules}")
+strict_check(menu_appearance_tests)
+add_test(NAME menu_appearance COMMAND menu_appearance_tests)
+
 if(WIN32)
   set(startup "${modules}/startup_local")
   add_library(paths_fixture SHARED "${startup}/startup_paths_probe.cpp" "${startup}/startup_paths.cpp")
