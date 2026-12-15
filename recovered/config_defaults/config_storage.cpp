@@ -1,9 +1,16 @@
 #include "config_storage.hpp"
 #include <optional>
+#include <type_traits>
 
 namespace neptune::config {
 namespace {
 enum class ReadStatus { ok, missing, failed };
+constexpr bool native_wide = std::is_same_v<ConfigPath::value_type, wchar_t>;
+struct CloseFile {
+    const FileApi& api;
+    FileHandle file;
+    ~CloseFile() { api.close(api.context, file); }
+};
 
 ReadStatus read_bytes(const FileApi& api, const void* path, bool wide,
                       std::uint8_t*& output, std::uint32_t& length) {
@@ -12,11 +19,7 @@ ReadStatus read_bytes(const FileApi& api, const void* path, bool wide,
         if (api.last_open_missing && api.last_open_missing(api.context)) return ReadStatus::missing;
         return ReadStatus::failed;
     }
-    struct CloseFile {
-        const FileApi& api;
-        FileHandle file;
-        ~CloseFile() { api.close(api.context, file); }
-    } close{api, file};
+    CloseFile close{api, file};
     std::uint64_t size = 0;
     if (!api.size(api.context, file, &size) || (size >> 32)) return ReadStatus::failed;
     const auto count = static_cast<std::uint32_t>(size);
@@ -54,42 +57,170 @@ struct OwnedBuffer {
     Bytes view() const { return {ptr, size}; }
 };
 
+ConfigPath config_path(const LocalStore& store, ConfigPart part) {
+    if (part == ConfigPart::backup) return store.directory / "Neptune.conf.bak";
+    if (part == ConfigPart::damaged) return store.directory / "Neptune.conf.damaged";
+    return store.directory / "Neptune.conf";
+}
+
+bool identical(Bytes a, Bytes b) {
+    return a.size == b.size && (!a.size || std::memcmp(a.data, b.data, a.size) == 0);
+}
+
+FileIssue load_config(const ConfigPath& path, OwnedBuffer& data, bool require_snapshot) {
+    const auto status = read_bytes(data.api, path.c_str(), native_wide, data.ptr, data.size);
+    if (status == ReadStatus::missing) return FileIssue::missing;
+    if (status != ReadStatus::ok) return FileIssue::read_failed;
+    const auto format = config_format(data.view());
+    if (format == ConfigFormat::unsupported) return FileIssue::newer_version;
+    if (format == ConfigFormat::malformed) return FileIssue::corrupt;
+    if (require_snapshot && !complete_snapshot(data.view())) return FileIssue::invalid_fields;
+    return FileIssue::none;
+}
+
 bool read_fields(void* context, const FileRequest* fields, std::size_t count) {
     auto& store = *static_cast<LocalStore*>(context);
-    const auto path = store.directory + "\\Neptune.conf";
     OwnedBuffer data{store.files};
-    if (read_bytes(store.files, path.c_str(), false, data.ptr, data.size) != ReadStatus::ok ||
-        !valid_records(data.view())) return false;
+    store.last_file_result = {load_config(config_path(store, ConfigPart::primary), data, false)};
+    if (!store.last_file_result.ok()) return false;
     for (std::size_t i = 0; i < count; ++i) {
         if (!read_field(fields[i], [&](const char* name, void* out, std::uint32_t size) {
             return read_record(data.view(), name, out, size, true);
-        })) return false;
+        })) {
+            store.last_file_result = {FileIssue::invalid_fields};
+            return false;
+        }
     }
     return true;
 }
 
-bool write_fields(void* context, const FileSetting* fields, std::size_t count) {
-    auto& store = *static_cast<LocalStore*>(context);
-    const auto& api = store.files;
-    if (!api.create_temp || !api.flush_close || !api.publish || !api.remove) return false;
-    const auto path = store.directory + "\\Neptune.conf";
-    OwnedBuffer old{api};
-    const auto status = read_bytes(api, path.c_str(), false, old.ptr, old.size);
-    if (status == ReadStatus::failed) return false;
-    std::vector<std::uint8_t> data;
-    if (!update_records(old.view(), fields, count, data)) return false;
+// Only a successful create grants permission to discard the temporary file.
+struct StagedFile {
+    const FileApi& api;
+    ConfigPath destination, temp;
+    bool owned = false;
+    StagedFile(const FileApi& files, const ConfigPath& path) : api(files), destination(path) {}
+    StagedFile(const StagedFile&) = delete;
+    StagedFile& operator=(const StagedFile&) = delete;
+    ~StagedFile() { if (owned) api.discard_temp(api.context, temp); }
 
-    std::string temp;
-    const auto file = api.create_temp(api.context, path.c_str(), temp);
-    if (file == invalid_file) return false;
-    const bool written = write_bytes(api, file, data.data(), static_cast<std::uint32_t>(data.size()));
-    const bool closed = api.flush_close(api.context, file);
-    if (written && closed && api.publish(api.context, temp.c_str(), path.c_str(),
-                                         status == ReadStatus::ok)) return true;
-    api.remove(api.context, temp.c_str());
-    return false;
+    FileIssue stage(Bytes data) {
+        const auto file = api.create_temp(api.context, destination, temp);
+        if (file == invalid_file) return FileIssue::create_failed;
+        owned = true;
+        const bool written = write_bytes(api, file, data.data, static_cast<std::uint32_t>(data.size));
+        const bool closed = api.flush_close(api.context, file);
+        if (!written) return FileIssue::write_failed;
+        return closed ? FileIssue::none : FileIssue::flush_failed;
+    }
+    FileIssue publish(bool replace) {
+        if (!api.publish(api.context, temp, destination, replace)) return FileIssue::publish_failed;
+        owned = false;
+        return FileIssue::none;
+    }
+};
+
+FileIssue publish_copy(const FileApi& api, const ConfigPath& path, Bytes data, bool replace) {
+    StagedFile copy(api, path);
+    const auto issue = copy.stage(data);
+    return issue == FileIssue::none ? copy.publish(replace) : issue;
+}
+
+template<class Action> FileResult with_writer(const LocalStore& store, Action action) {
+    const auto& api = store.files;
+    if (!api.create_temp || !api.flush_close || !api.publish || !api.discard_temp || !api.lock_writer)
+        return {FileIssue::read_only_adapter};
+    const auto path = config_path(store, ConfigPart::primary);
+    const auto lock = api.lock_writer(api.context, path);
+    if (lock == invalid_file) return {FileIssue::lock_failed};
+    CloseFile unlock{api, lock};
+    return action(path);
+}
+
+FileResult save_config(const LocalStore& store, const ConfigPath& path,
+                       const FileSetting* fields, std::size_t count, bool snapshot) {
+    const auto& api = store.files;
+    OwnedBuffer old{api};
+    const auto status = load_config(path, old, snapshot);
+    const bool exists = status == FileIssue::none;
+    if (!exists && status != FileIssue::missing) return {status};
+    std::vector<std::uint8_t> data;
+    if (!update_config(old.view(), fields, count, data)) return {FileIssue::invalid_fields};
+    const Bytes updated{data.data(), data.size()};
+    if (identical(old.view(), updated)) return {};
+
+    // The one-record API can also build a file incrementally. Never rotate an
+    // incomplete collection of records into the last usable snapshot.
+    const bool rotate = exists && (snapshot || complete_snapshot(old.view()));
+    if ((snapshot || rotate) && !complete_snapshot(updated)) return {FileIssue::invalid_fields};
+    const auto backup = config_path(store, ConfigPart::backup);
+    OwnedBuffer previous{api};
+    if (rotate || !exists) {
+        const auto issue = load_config(backup, previous, true);
+        if (issue != FileIssue::none && issue != FileIssue::missing) return {issue, ConfigPart::backup};
+        if (!exists && issue == FileIssue::none) return {FileIssue::backup_available, ConfigPart::backup};
+    }
+    StagedFile primary(api, path);
+    const auto staged = primary.stage(updated);
+    if (staged != FileIssue::none) return {staged};
+    const bool change_backup = rotate && !identical(previous.view(), old.view());
+    if (change_backup) {
+        const auto issue = publish_copy(api, backup, old.view(), previous.size != 0);
+        if (issue != FileIssue::none) return {issue, ConfigPart::backup};
+    }
+    const auto published = primary.publish(exists);
+    // The two renames are not a single operation. Preserve the earlier backup
+    // on a failed replacement when possible and report a failed undo separately.
+    if (published != FileIssue::none && change_backup && previous.size &&
+        publish_copy(api, backup, previous.view(), true) != FileIssue::none)
+        return {FileIssue::backup_rollback_failed, ConfigPart::backup};
+    return {published};
+}
+
+bool save_fields(LocalStore& store, const FileSetting* fields, std::size_t count, bool snapshot) {
+    store.last_file_result = with_writer(store, [&](const ConfigPath& path) {
+        return save_config(store, path, fields, count, snapshot);
+    });
+    return store.last_file_result.ok();
+}
+bool write_fields(void* context, const FileSetting* fields, std::size_t count) {
+    return save_fields(*static_cast<LocalStore*>(context), fields, count, true);
 }
 } // namespace
+
+FileResult inspect_config(const LocalStore& store, ConfigPart part) {
+    OwnedBuffer data{store.files};
+    return {load_config(config_path(store, part), data, true), part};
+}
+
+FileResult restore_config_backup(const LocalStore& store) {
+    return with_writer(store, [&](const ConfigPath& path) -> FileResult {
+        const auto& api = store.files;
+        OwnedBuffer primary{api};
+        const auto status = load_config(path, primary, true);
+        if (status == FileIssue::none) return {FileIssue::healthy_primary};
+        const bool missing = status == FileIssue::missing;
+        if (!missing && status != FileIssue::corrupt && status != FileIssue::invalid_fields) return {status};
+        OwnedBuffer backup{api};
+        const auto issue = load_config(config_path(store, ConfigPart::backup), backup, true);
+        if (issue != FileIssue::none) return {issue, ConfigPart::backup};
+        if (!missing) {
+            // Keep the damaged original. A failed first attempt can be retried
+            // with its existing copy, but never replace an unrelated copy.
+            const auto damaged = config_path(store, ConfigPart::damaged);
+            OwnedBuffer prior{api};
+            const auto read = read_bytes(api, damaged.c_str(), native_wide, prior.ptr, prior.size);
+            if (read == ReadStatus::failed) return {FileIssue::read_failed, ConfigPart::damaged};
+            if (read == ReadStatus::ok && !identical(primary.view(), prior.view()))
+                return {FileIssue::conflict, ConfigPart::damaged};
+            if (read == ReadStatus::missing) {
+                const auto saved = publish_copy(api, damaged, primary.view(), false);
+                if (saved != FileIssue::none) return {saved, ConfigPart::damaged};
+            }
+        }
+        return {publish_copy(api, path, backup.view(), !missing)};
+    });
+}
 
 bool read_whole_file(const FileApi& api,const void* path,bool wide,std::uint8_t*& output,std::uint32_t& length) {
     return read_bytes(api, path, wide, output, length) == ReadStatus::ok;
@@ -103,14 +234,18 @@ bool write_whole_file(const FileApi& api,const char* path,const void* data,std::
     return success;
 }
 bool read_file_setting(LocalStore& store,const char* name,void* output,std::uint32_t capacity,bool exact) {
-    const auto path=store.directory+"\\Neptune.conf";
     OwnedBuffer bytes{store.files};
-    if(!read_whole_file(store.files,path.c_str(),false,bytes.ptr,bytes.size))return false;
-    return valid_records(bytes.view()) && read_record(bytes.view(),name,output,capacity,exact);
+    store.last_file_result = {load_config(config_path(store, ConfigPart::primary), bytes, false)};
+    if (!store.last_file_result.ok()) return false;
+    if (!read_record(bytes.view(),name,output,capacity,exact)) {
+        store.last_file_result = {FileIssue::invalid_fields};
+        return false;
+    }
+    return true;
 }
 bool write_file_setting(LocalStore& store,const char* name,const void* input,std::uint32_t size) {
     const FileSetting field{name,input,size};
-    return write_fields(&store, &field, 1);
+    return save_fields(store, &field, 1, false);
 }
 namespace {
 LocalStore& store(void* p){return *static_cast<LocalStore*>(p);}

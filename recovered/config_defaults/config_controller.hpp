@@ -31,7 +31,9 @@ struct Controller {
     std::uint8_t sharing_snapshot_valid;
     std::array<std::uint8_t,0x1c> sharing_snapshot;
 };
-// language is the original language index 0..12 (0 Chinese, 1 English).
+// Check required record names and widths without applying or persisting values.
+bool complete_snapshot(Bytes file);
+// Language indices are 0..12 (0 Chinese, 1 English). Unknown indices fall back to Chinese.
 void load_presets(Controller&,unsigned language,const ControllerEnvironment&); // 9F0B0
 void import_presets(Controller&,unsigned language,const ControllerEnvironment&); // 9E5F4
 void export_presets(const Controller&,unsigned language,const ControllerEnvironment&); // 9EDBC

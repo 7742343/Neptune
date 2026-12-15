@@ -26,6 +26,15 @@ template<class Reader> bool read_field(const FileRequest& field, Reader read) {
     return true;
 }
 
+// Legacy files have no header. The first v1 record contains a little-endian
+// version and CRC-32 of all following records. Unknown records remain opaque.
+inline constexpr char format_record[] = "__neptune_format";
+enum class ConfigFormat { legacy, current, malformed, unsupported };
+ConfigFormat config_format(Bytes file);
+// An empty input here means a new file. Storage rejects existing empty files.
+bool update_config(Bytes file, const FileSetting* updates, std::size_t count,
+                   std::vector<std::uint8_t>& result);
+
 bool valid_records(Bytes file);
 bool update_records(Bytes file, const FileSetting* updates, std::size_t count,
                     std::vector<std::uint8_t>& result);

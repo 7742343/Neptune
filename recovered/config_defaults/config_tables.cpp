@@ -56,7 +56,7 @@ void insert(Table& t,std::uint32_t hash,std::uint8_t* binding,std::uint8_t width
 void apply(const Table& t) noexcept {
     for(std::size_t i=0;i<256;++i) {
         const auto& s=t.slots[i];
-        if(!s.occupied) continue;
+        if(!s.occupied || !t.bindings[i]) continue;
         if(s.width==1) t.bindings[i][0]=static_cast<std::uint8_t>(s.value);
         else if(s.width==2) {
             t.bindings[i][0]=static_cast<std::uint8_t>(s.value);
@@ -67,7 +67,8 @@ void apply(const Table& t) noexcept {
 void capture_values(Table& t) noexcept {
     for(std::size_t i=0;i<256;++i) {
         auto& s=t.slots[i];
-        if(!s.occupied) continue;
+        // A table loaded for export may contain stored slots with no live binding.
+        if(!s.occupied || !t.bindings[i]) continue;
         if(s.width==1) s.value=static_cast<std::uint16_t>((s.value&0xff00u)|read_bound(t,i));
         else if(s.width==2) s.value=read_bound(t,i);
     }
@@ -76,7 +77,7 @@ bool capture_changed(Table& t) noexcept {
     bool changed=false;
     for(std::size_t i=0;i<256;++i) {
         auto& s=t.slots[i];
-        if(!s.occupied) continue;
+        if(!s.occupied || !t.bindings[i]) continue;
         if(s.width==1) {
             const auto value=read_bound(t,i);
             if((s.value&255u)!=value) {

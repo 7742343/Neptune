@@ -1,4 +1,5 @@
 #include "config_file.hpp"
+#include <array>
 #include <cstring>
 #include <limits>
 namespace neptune::config {
@@ -27,10 +28,82 @@ bool same_name(Bytes file,const Record& r,std::string_view name) {
     return r.name_end-r.name_begin==name.size() &&
            (name.empty() || std::memcmp(file.data+r.name_begin,name.data(),name.size())==0);
 }
+constexpr std::uint32_t current_version = 1;
+constexpr auto crc_table() {
+    std::array<std::uint32_t,256> values{};
+    for (std::uint32_t i = 0; i < values.size(); ++i) {
+        auto crc = i;
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+        values[i] = crc;
+    }
+    return values;
+}
+std::uint32_t crc32(Bytes bytes) {
+    static constexpr auto table = crc_table();
+    std::uint32_t crc = 0xffffffffu;
+    for (std::size_t i = 0; i < bytes.size; ++i)
+        crc = table[(crc ^ bytes.data[i]) & 0xffu] ^ (crc >> 8);
+    return ~crc;
+}
 void append32(std::vector<std::uint8_t>& out,std::uint32_t value) {
     for(unsigned i=0;i<4;++i)out.push_back(static_cast<std::uint8_t>(value>>(i*8)));
 }
 }
+ConfigFormat config_format(Bytes file) {
+    if (!file.size || !file.data) return ConfigFormat::malformed;
+    ConfigFormat format = ConfigFormat::legacy;
+    Record record{};
+    for (std::size_t pos = 0; pos < file.size; pos = record.next) {
+        if (!next_record(file, pos, record) || record.name_begin == record.name_end)
+            return ConfigFormat::malformed;
+        if (!same_name(file, record, format_record)) continue;
+        if (record.payload_size < 4) return ConfigFormat::malformed;
+        const auto* header = file.data + record.payload_begin;
+        const auto version = load32(header);
+        // A future version may change both the header length and the body.
+        if (version > current_version) return ConfigFormat::unsupported;
+        if (pos != 0 || version == 0 || record.payload_size != 8 || record.next == file.size ||
+            load32(header + 4) != crc32({file.data + record.next, file.size - record.next}))
+            return ConfigFormat::malformed;
+        format = ConfigFormat::current;
+    }
+    return format;
+}
+
+bool update_config(Bytes file, const FileSetting* updates, std::size_t count,
+                   std::vector<std::uint8_t>& result) {
+    if (!count || !updates) return false;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!updates[i].name || std::string_view(updates[i].name) == format_record) return false;
+    }
+    if (file.size) {
+        const auto format = config_format(file);
+        if (format == ConfigFormat::malformed || format == ConfigFormat::unsupported) return false;
+        if (format == ConfigFormat::current) {
+            Record header{};
+            if (!next_record(file, 0, header)) return false;
+            file = {file.data + header.next, file.size - header.next};
+        }
+    }
+    std::vector<std::uint8_t> body;
+    if (!update_records(file, updates, count, body)) return false;
+    constexpr std::string_view name = format_record;
+    constexpr auto header_size = name.size() + 12 + 8;
+    if (body.size() > std::numeric_limits<std::uint32_t>::max() - header_size) return false;
+    std::vector<std::uint8_t> output;
+    output.reserve(header_size + body.size());
+    output.insert(output.end(), name.begin(), name.end());
+    append32(output, 0x3e3e3e3eu);
+    append32(output, 8);
+    append32(output, current_version);
+    append32(output, crc32({body.data(),body.size()}));
+    append32(output, 0x3c3c3c3cu);
+    output.insert(output.end(), body.begin(), body.end());
+    result.swap(output);
+    return true;
+}
+
 bool valid_records(Bytes file) {
     Record record{};
     for (std::size_t pos = 0; pos < file.size; pos = record.next) {

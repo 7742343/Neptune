@@ -15,12 +15,21 @@ FileHandle open(void*,const void* path,bool wide,bool write) {
 bool last_open_missing(void*) {
     return GetLastError() == ERROR_FILE_NOT_FOUND;
 }
-FileHandle create_temp(void*, const char* destination, std::string& temp) {
+FileHandle lock_writer(void*, const ConfigPath& destination) {
+    auto lock = destination;
+    lock += L".lock";
+    // CREATE_NEW leaves any pre-existing file untouched. Windows removes only
+    // our lock on handle close, including when the owning process terminates.
+    return reinterpret_cast<FileHandle>(CreateFileW(lock.c_str(), DELETE, 0, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
+}
+void discard_temp(void*, const ConfigPath& path) { DeleteFileW(path.c_str()); }
+FileHandle create_temp(void*, const ConfigPath& destination, ConfigPath& temp) {
     static std::atomic<unsigned long> serial{0};
-    const auto prefix = std::string(destination) + ".tmp." + std::to_string(GetCurrentProcessId()) + ".";
+    const auto prefix = destination.native() + L".tmp." + std::to_wstring(GetCurrentProcessId()) + L".";
     for (int attempt = 0; attempt < 32; ++attempt) {
-        temp = prefix + std::to_string(++serial);
-        const auto file = CreateFileA(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        temp = prefix + std::to_wstring(++serial);
+        const auto file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                       FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) return reinterpret_cast<FileHandle>(file);
         if (GetLastError() != ERROR_FILE_EXISTS) break;
@@ -32,11 +41,11 @@ bool flush_close(void*, FileHandle file) {
     const bool flushed = FlushFileBuffers(handle) != 0;
     return CloseHandle(handle) != 0 && flushed;
 }
-bool publish(void*, const char* temp, const char* destination, bool replace) {
+bool publish(void*, const ConfigPath& temp, const ConfigPath& destination, bool replace) {
     // A concurrent first save must never be overwritten by our stale empty snapshot.
     DWORD flags = MOVEFILE_WRITE_THROUGH;
     if (replace) flags |= MOVEFILE_REPLACE_EXISTING;
-    return MoveFileExA(temp, destination, flags) != 0;
+    return MoveFileExW(temp.c_str(), destination.c_str(), flags) != 0;
 }
 bool size(void*,FileHandle h,std::uint64_t* result) {
     LARGE_INTEGER n{};
@@ -78,7 +87,7 @@ std::int32_t delete_value(void* p,recovered::RegistryArea area,const char* name)
 }
 FileApi make_win32_file_api(Win32StorageContext& c) {
     return {&c,open,size,read,write,close,remove,allocate,release,
-            last_open_missing,create_temp,flush_close,publish};
+            last_open_missing,create_temp,flush_close,publish,discard_temp,lock_writer};
 }
 recovered::StartupEnvironment make_win32_config_registry(Win32StorageContext& c) {
     return {&c,nullptr,get_binary,set_binary,delete_value,nullptr,nullptr};

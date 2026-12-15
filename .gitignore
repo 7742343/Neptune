@@ -15,3 +15,12 @@ install_manifest.txt
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local settings and files created while saving or restoring them
+Neptune.conf
+Neptune.conf.bak
+Neptune.conf.damaged
+Neptune.conf.lock
+Neptune.conf.tmp.*
+Neptune.conf.bak.tmp.*
+Neptune.conf.damaged.tmp.*

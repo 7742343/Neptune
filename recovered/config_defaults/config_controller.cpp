@@ -5,6 +5,13 @@
 
 namespace neptune::config {
 namespace {
+constexpr auto language_count = labels::ar.size();
+static_assert(labels::items.size() == language_count && std::size(labels::imported) == language_count &&
+              std::size(labels::exported) == language_count && std::size(labels::import_failed) == language_count &&
+              std::size(labels::rollback_failed) == language_count && std::size(labels::export_failed) == language_count);
+unsigned language_index(unsigned language) noexcept {
+    return language < language_count ? language : 0;
+}
 constexpr const char* ar_names[]={"pubg_ar_preset_0","pubg_ar_preset_1","pubg_ar_preset_2"};
 constexpr const char* item_names[]={"pubg_it_preset_0","pubg_it_preset_1","pubg_it_preset_2","pubg_it_preset_3"};
 struct SharingField {const char* name;unsigned offset,width;};
@@ -32,6 +39,9 @@ void read_selection(const ControllerEnvironment& env,bool ar,
                     PresetSelection& p,std::array<std::uint16_t,N>& keys,
                     std::array<std::uint16_t,N>& previous_keys,std::uint16_t& count,
                     std::uint16_t* previous_count) {
+    // Capacity is local layout information and is not stored in the file.
+    // A freshly constructed controller may not have had its defaults loaded.
+    if (!p.capacity || p.capacity > N) p.capacity = static_cast<std::uint16_t>(N);
     const auto& t = env.tables;
     t.read_registry(t.context, ar ? "pubg_ar_preset_key" : "pubg_it_preset_key", &p.cycle_key, 2, true);
     t.read_registry(t.context, ar ? "pubg_ar_preset_keys" : "pubg_it_preset_keys", keys.data(), N*2, true);
@@ -65,22 +75,22 @@ void read_sharing(Controller& s,const ControllerEnvironment& env) {
 }
 
 // Use one schema for both directions. No pointers or adjacent fields are serialized.
-template<class Field, class Source>
-std::vector<Field> file_fields(Source& s, bool own_values) {
+template<class Field, class Source, class TableSource>
+std::vector<Field> file_fields(Source& s, TableSource& tables, bool own_values) {
     std::vector<Field> fields;
     fields.reserve(17 + std::size(sharing_fields));
-    fields.push_back({"pubg_esp_preset",s.tables.esp.slots.data(),0x800});
-    for (unsigned i=0; i<3; ++i) fields.push_back({ar_names[i],s.tables.ar[i].slots.data(),0x800});
+    fields.push_back({"pubg_esp_preset",tables.esp.slots.data(),0x800});
+    for (unsigned i=0; i<3; ++i) fields.push_back({ar_names[i],tables.ar[i].slots.data(),0x800});
     fields.push_back({"pubg_ar_preset_key",&s.ar.cycle_key,2});
     fields.push_back({"pubg_ar_preset_index",&s.ar.selected,2,true});
     fields.push_back({"pubg_ar_preset_keys",s.ar_keys.data(),6});
     fields.push_back({"pubg_ar_preset_keyscount",&s.ar_key_count,2});
-    for (unsigned i=0; i<4; ++i) fields.push_back({item_names[i],s.tables.items[i].slots.data(),0x800});
+    for (unsigned i=0; i<4; ++i) fields.push_back({item_names[i],tables.items[i].slots.data(),0x800});
     fields.push_back({"pubg_it_preset_key",&s.items.cycle_key,2});
     fields.push_back({"pubg_it_preset_index",&s.items.selected,2,true});
     fields.push_back({"pubg_it_preset_keys",s.item_keys.data(),8});
     fields.push_back({"pubg_it_preset_keyscount",&s.item_key_count,2});
-    fields.push_back({"pubg_adv_preset",s.tables.advanced.slots.data(),0x800});
+    fields.push_back({"pubg_adv_preset",tables.advanced.slots.data(),0x800});
     for (std::size_t i=own_values?0:3; i<std::size(sharing_fields); ++i) {
         const auto& f=sharing_fields[i];
         fields.push_back({f.name,s.storage.sharing_data()+f.offset,f.width});
@@ -116,7 +126,7 @@ ImportResult restore_snapshot(Controller& s, const ControllerEnvironment& env) {
     // Stage the entire input before changing user settings or writing any values.
     Controller incoming{};
     const bool own_values = s.storage.sharing_data()[6] == 0;
-    const auto fields = file_fields<FileRequest>(incoming, own_values);
+    const auto fields = file_fields<FileRequest>(incoming, incoming.tables, own_values);
     if (!read_snapshot(env, fields)) return ImportResult::failed;
     const auto normalize = [&](Table& input, const Table& current) {
         Table merged = current;
@@ -132,7 +142,7 @@ ImportResult restore_snapshot(Controller& s, const ControllerEnvironment& env) {
     clamp_selection(incoming.ar, incoming.ar_key_count);
     clamp_selection(incoming.items, incoming.item_key_count);
 
-    const auto targets = file_fields<FileRequest>(s, own_values);
+    const auto targets = file_fields<FileRequest>(s, s.tables, own_values);
     const auto& t = env.tables;
     if (env.commit_settings) {
         const auto result = env.commit_settings(t.context, fields.data(), fields.size());
@@ -165,7 +175,17 @@ ImportResult restore_snapshot(Controller& s, const ControllerEnvironment& env) {
     return ImportResult::success;
 }
 } // namespace
+bool complete_snapshot(Bytes file) {
+    Controller scratch{};
+    for (const auto& field : file_fields<FileRequest>(scratch, scratch.tables, true)) {
+        if (!read_field(field, [&](const char* name, void* data, std::uint32_t size) {
+            return read_record(file, name, data, size, true);
+        })) return false;
+    }
+    return true;
+}
 void load_presets(Controller& s,unsigned language,const ControllerEnvironment& env) {
+    language = language_index(language);
     capture_values(s.tables.esp);
     load_registry(s.tables.esp,"pubg_esp_preset",env.tables);
     apply(s.tables.esp);
@@ -187,6 +207,7 @@ void load_presets(Controller& s,unsigned language,const ControllerEnvironment& e
     read_sharing(s,env);
 }
 void import_presets(Controller& s,unsigned language,const ControllerEnvironment& env) {
+    language = language_index(language);
     const auto result = restore_snapshot(s, env);
     const auto* message = labels::import_failed[language];
     if (result == ImportResult::success) message = labels::imported[language];
@@ -194,13 +215,27 @@ void import_presets(Controller& s,unsigned language,const ControllerEnvironment&
     env.notify(env.tables.context, message);
 }
 void export_presets(const Controller& s,unsigned language,const ControllerEnvironment& env) {
-    const bool ok = write_snapshot(env, file_fields<FileSetting>(s, true));
+    language = language_index(language);
+    if (s.ar.selected >= s.tables.ar.size() || s.items.selected >= s.tables.items.size()) {
+        env.notify(env.tables.context, labels::export_failed[language]);
+        return;
+    }
+    // Sample live edits without marking them as persisted. Presets in the same
+    // group share bindings, so only the selected one should read those values.
+    Tables snapshot = s.tables;
+    capture_values(snapshot.esp);
+    capture_values(snapshot.ar[s.ar.selected]);
+    capture_values(snapshot.items[s.items.selected]);
+    capture_values(snapshot.advanced);
+    const bool ok = write_snapshot(env, file_fields<FileSetting>(s, snapshot, true));
     env.notify(env.tables.context, ok ? labels::exported[language] : labels::export_failed[language]);
 }
 void flush_changes(Controller& s,const ControllerEnvironment& env) {
     flush_changed(s.tables.esp,"pubg_esp_preset",env.tables);
-    flush_changed(s.tables.ar[s.ar.selected],ar_names[s.ar.selected],env.tables);
-    flush_changed(s.tables.items[s.items.selected],item_names[s.items.selected],env.tables);
+    if (s.ar.selected < s.tables.ar.size())
+        flush_changed(s.tables.ar[s.ar.selected],ar_names[s.ar.selected],env.tables);
+    if (s.items.selected < s.tables.items.size())
+        flush_changed(s.tables.items[s.items.selected],item_names[s.items.selected],env.tables);
     flush_changed(s.tables.advanced,"pubg_adv_preset",env.tables);
     if (!s.sharing_snapshot_valid) {
         remember_sharing(s, true);
